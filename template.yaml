@@ -1,0 +1,82 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Barf-o-Meter - snow-aware route hazard alerts for Himalayan roads
+
+Parameters:
+  BedrockModelId:
+    Type: String
+    Default: ""
+    Description: >
+      Bedrock model or inference-profile ID used to read advisories (pick one enabled in your
+      account and region from the Bedrock console). Leave empty to use the built-in keyword parser.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 29
+    MemorySize: 512
+  HttpApi:
+    CorsConfiguration:            # the Amplify-hosted page calls this API from another domain
+      AllowOrigins: ["*"]
+      AllowMethods: [GET, POST, DELETE, OPTIONS]
+      AllowHeaders: [content-type]
+
+Resources:
+  BarfTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: barf.api.handler
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref BarfTable
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BarfTable
+        - Statement:
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource: "*"
+      Events:
+        Route:
+          Type: HttpApi
+          Properties: { Path: /route, Method: GET }
+        Assess:
+          Type: HttpApi
+          Properties: { Path: /assess, Method: POST }
+        ListAdvisories:
+          Type: HttpApi
+          Properties: { Path: /advisories, Method: GET }
+        AddAdvisory:
+          Type: HttpApi
+          Properties: { Path: /advisories, Method: POST }
+        DeleteAdvisory:
+          Type: HttpApi
+          Properties: { Path: "/advisories/{id}", Method: DELETE }
+        ListReports:
+          Type: HttpApi
+          Properties: { Path: /reports, Method: GET }
+        AddReport:
+          Type: HttpApi
+          Properties: { Path: /reports, Method: POST }
+
+Outputs:
+  ApiUrl:
+    Description: Put this in frontend/config.js as window.BARF_API
+    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}"

@@ -1,0 +1,26 @@
+{
+  "id": "manali-keylong",
+  "name": "Manali → Keylong (via Atal Tunnel)",
+  "note": "DEMO DATA. Coordinates, road distances and elevations are approximate. The 'shaded' and 'avalanche_prone' flags are demo assumptions, not official data — replace them with verified sources before real use. In 'forecast' and 'replay' modes the weather service supplies the real terrain elevation for each point.",
+  "waypoints": [
+    {"name": "Manali", "lat": 32.2432, "lon": 77.1892, "km": 0, "elev": 2050,
+     "leg": {"tunnel": false, "shaded": false, "avalanche_prone": false}},
+    {"name": "Palchan", "lat": 32.3120, "lon": 77.1800, "km": 10, "elev": 2400,
+     "leg": {"tunnel": false, "shaded": false, "avalanche_prone": false}},
+    {"name": "Solang Nala", "lat": 32.3170, "lon": 77.1570, "km": 14, "elev": 2480,
+     "leg": {"tunnel": false, "shaded": true, "avalanche_prone": true}},
+    {"name": "Dhundi", "lat": 32.3530, "lon": 77.1330, "km": 22, "elev": 2850,
+     "leg": {"tunnel": false, "shaded": true, "avalanche_prone": true}},
+    {"name": "Atal Tunnel South Portal", "lat": 32.3700, "lon": 77.1440, "km": 25, "elev": 3060,
+     "leg": {"tunnel": true, "shaded": false, "avalanche_prone": false}},
+    {"name": "Atal Tunnel North Portal", "lat": 32.4280, "lon": 77.1960, "km": 34, "elev": 3070,
+     "leg": {"tunnel": false, "shaded": true, "avalanche_prone": true}},
+    {"name": "Sissu", "lat": 32.4800, "lon": 77.1250, "km": 45, "elev": 3120,
+     "leg": {"tunnel": false, "shaded": false, "avalanche_prone": false}},
+    {"name": "Gondhla", "lat": 32.5140, "lon": 77.0520, "km": 56, "elev": 3080,
+     "leg": {"tunnel": false, "shaded": true, "avalanche_prone": false}},
+    {"name": "Tandi", "lat": 32.5470, "lon": 76.9750, "km": 66, "elev": 2880,
+     "leg": {"tunnel": false, "shaded": false, "avalanche_prone": false}},
+    {"name": "Keylong", "lat": 32.5714, "lon": 77.0336, "km": 74, "elev": 3080}
+  ]
+}

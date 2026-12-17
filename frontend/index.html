@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Barf-o-Meter · Know the snow before you go</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>❄️ Barf-o-Meter</h1>
+    <p class="tagline">Know the snow before you go</p>
+  </header>
+
+  <main>
+    <section class="panel" id="trip">
+      <h2 id="route-name">Loading route…</h2>
+      <form id="trip-form">
+        <label>Leaving at
+          <input type="datetime-local" id="departure" required>
+        </label>
+        <label>Vehicle
+          <select id="vehicle">
+            <option value="2wd">Car / hatchback (2WD)</option>
+            <option value="4x4">4×4 with chains</option>
+          </select>
+        </label>
+        <label>Weather data
+          <select id="data-mode">
+            <option value="forecast">Live forecast</option>
+            <option value="replay">Replay a past day</option>
+            <option value="sample">Sample storm (offline demo)</option>
+          </select>
+        </label>
+        <label id="replay-wrap" hidden>Date to replay
+          <input type="date" id="replay-date">
+        </label>
+        <button type="submit" id="check-btn">Check my route</button>
+      </form>
+
+      <div id="verdict" hidden>
+        <div id="verdict-card">
+          <div id="verdict-icon"></div>
+          <div>
+            <div id="verdict-headline"></div>
+            <div id="verdict-source"></div>
+          </div>
+        </div>
+        <ul id="verdict-reasons"></ul>
+      </div>
+      <div id="error" class="error" hidden></div>
+    </section>
+
+    <section id="map-wrap">
+      <div id="map"></div>
+      <div class="legend">
+        <span><i class="dot green"></i>OK</span>
+        <span><i class="dot yellow"></i>Caution</span>
+        <span><i class="dot red"></i>Dangerous</span>
+        <span><i class="dot closed"></i>Closed</span>
+      </div>
+    </section>
+
+    <section class="panel" id="stretches-panel" hidden>
+      <h2>Stretch by stretch</h2>
+      <ol id="stretches"></ol>
+    </section>
+
+    <section class="panel">
+      <h2>📢 Official advisory inbox</h2>
+      <p class="hint">Paste a police / PWD / district notice. It is read and placed on the route. Official advisories override the forecast.</p>
+      <form id="advisory-form">
+        <textarea id="advisory-text" rows="3" placeholder="e.g. Manali-Leh highway closed beyond Solang Nala due to fresh snowfall." required></textarea>
+        <label>Valid until (optional) <input type="datetime-local" id="advisory-until"></label>
+        <button type="submit">Add advisory</button>
+      </form>
+      <ul id="advisories" class="items"></ul>
+    </section>
+
+    <section class="panel">
+      <h2>🚗 Traveller reports</h2>
+      <p class="hint">What is it like on the road right now? Reports fade after a few hours.</p>
+      <form id="report-form">
+        <select id="report-place"></select>
+        <select id="report-kind">
+          <option value="snow">Snow on road</option>
+          <option value="ice">Ice / slippery</option>
+          <option value="blocked">Blocked / stuck traffic</option>
+          <option value="clear">Clear</option>
+          <option value="other">Other</option>
+        </select>
+        <input id="report-note" maxlength="200" placeholder="Note (optional)">
+        <button type="submit">Report</button>
+      </form>
+      <ul id="reports" class="items"></ul>
+    </section>
+  </main>
+
+  <footer>
+    Barf-o-Meter combines weather forecasts with physical rules and official advisories. It gives risk levels, not guarantees,
+    and does <strong>not</strong> predict avalanches. Always follow official instructions.
+    <span id="route-note"></span>
+  </footer>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
