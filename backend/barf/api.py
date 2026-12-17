@@ -127,7 +127,8 @@ def dispatch(method, path, body):
     except BadRequest as e:
         return 400, {"error": str(e)}
     except weather.WeatherError as e:
-        return 502, {"error": f"{e}. Tip: switch the data source to 'Sample scenario' to demo offline."}
+        reason = str(e).rstrip(". ")
+        return 502, {"error": f"{reason}. Tip: switch 'Weather data' to 'Sample storm' to demo offline."}
 
 
 def handler(event, context):
