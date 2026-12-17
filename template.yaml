@@ -57,6 +57,18 @@ Resources:
         Route:
           Type: HttpApi
           Properties: { Path: /route, Method: GET }
+        Trip:
+          Type: HttpApi
+          Properties: { Path: /trip, Method: GET }
+        Places:
+          Type: HttpApi
+          Properties: { Path: /places, Method: GET }
+        Vehicles:
+          Type: HttpApi
+          Properties: { Path: /vehicles, Method: GET }
+        News:
+          Type: HttpApi
+          Properties: { Path: /news, Method: GET }
         Assess:
           Type: HttpApi
           Properties: { Path: /assess, Method: POST }

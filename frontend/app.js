@@ -1,10 +1,117 @@
 const API = window.BARF_API || "/api";
-const COLORS = { green: "#2e7d32", yellow: "#e0a800", red: "#c62828", closed: "#212121" };
-const ICONS = { go: "🟢", wait: "⏳", no_go: "⛔" };
-const STATUS_TEXT = { closed: "Closed", "4x4_only": "4×4 only", caution: "Caution" };
+const COLORS = { green: "#16a34a", yellow: "#f59e0b", red: "#e0362c", closed: "#334155" };
+const ROUTE_BLUE = "#1d6fd8";
+const LEVEL_TEXT = { green: "OK", yellow: "Caution", red: "Dangerous", closed: "Closed" };
+const STATUS_TEXT = { closed: "Closed", "4x4_only": "4×4 only", open: "Open", caution: "Caution" };
+const MODE_HINT = {
+  forecast: "Real forecast at the hour you reach each stretch, plus today's road news and traveller reports.",
+  replay: "Real weather from a past day, to see what the app would have said.",
+  sample: "A made-up storm for demos. Works offline; not real weather.",
+};
 
+// =============== icons ===============
+// Line icons on a 24×24 grid (several adapted from Lucide, ISC licence); vehicles are drawn side-on on a 32×20 grid.
+const ICONS = {
+  snow: '<path d="M2 12h20M12 2v20m8-6-4-4 4-4M4 8l4 4-4 4M16 4l-4 4-4-4M8 20l4-4 4 4"/>',
+  ice: '<path d="M12 21.5a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5S5 12.5 5 14.5a7 7 0 0 0 7 7z"/><path d="M12 11.5v6m-2.6-4.5 5.2 3m0-3-5.2 3"/>',
+  fog: '<path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2"/><path d="M16 17H7m10 4H9"/>',
+  blizzard: '<path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2"/><path d="M8 15h.01M8 19h.01M12 17h.01M12 21h.01M16 15h.01M16 19h.01"/>',
+  wind: '<path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2M9.6 4.6A2 2 0 1 1 11 8H2m10.6 11.4A2 2 0 1 0 14 16H2"/>',
+  avalanche: '<path d="m8 3 4 8 5-5 5 15H2L8 3z"/><path d="M4.1 15.1c2.6-1.6 5.2-1.4 7.9.4 2.7 1.9 5.5 2 8.2.2"/>',
+  mountain: '<path d="m8 3 4 8 5-5 5 15H2L8 3z"/>',
+  cold: '<path d="M12 4v10.5a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/><path d="M18.5 4v6m-2.6-4.5 5.2 3m0-3-5.2 3"/>',
+  thermo: '<path d="M14 4v10.5a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.7 9a1 1 0 0 1-.6 0C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.2-2.7a1.2 1.2 0 0 1 1.6 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4m0 4h.01"/>',
+  news: '<path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8m5 4h-5M10 6h8v4h-8z"/>',
+  radio: '<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2a6 6 0 0 1 0-8.5M16.2 7.8a6 6 0 0 1 0 8.5M19.1 4.9C23 8.8 23 15.1 19.1 19"/><circle cx="12" cy="12" r="2"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',
+  help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3m.1 4h.01"/>',
+  tunnel: '<path d="M2 21h20M3.5 21v-9a8.5 8.5 0 0 1 17 0v9"/><path d="M8 21v-8a4 4 0 0 1 8 0v8"/>',
+  pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+  flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9Z"/>',
+  swap: '<path d="m16 3 4 4-4 4M20 7H4m4 14-4-4 4-4M4 17h16"/>',
+  route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
+  road: '<path d="M4 22 9 2m11 20L15 2M12 4v2m0 4v3m0 4v4"/>',
+  milestone: '<path d="M18 6H5a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h13l4-3.5L18 6ZM12 13v8M12 3v3"/>',
+  timer: '<path d="M10 2h4m-2 12 3-3"/><circle cx="12" cy="14" r="8"/>',
+  alert: '<path d="m21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"/><path d="M12 9v4m0 4h.01"/>',
+  hourglass: '<path d="M5 22h14M5 2h14m-2 20v-4.2a2 2 0 0 0-.6-1.4L12 12l-4.4 4.4a2 2 0 0 0-.6 1.4V22M7 2v4.2a2 2 0 0 0 .6 1.4L12 12l4.4-4.4a2 2 0 0 0 .6-1.4V2"/>',
+  stop: '<path d="M7.9 2h8.2L22 7.9v8.2L16.1 22H7.9L2 16.1V7.9z"/><path d="m15 9-6 6m0-6 6 6"/>',
+  checkCircle: '<circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  bulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5M9 18h6m-5 4h4"/>',
+  backpack: '<path d="M4 10a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM8 10h8m-8 8h8M8 22v-6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v6M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>',
+  fuel: '<path d="M3 22h12M4 9h10m0 13V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18m10-9h2a2 2 0 0 1 2 2v2a2 2 0 0 0 4 0V9.8a2 2 0 0 0-.6-1.4L18 5"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  shirt: '<path d="M20.4 3.5 16 2a4 4 0 0 1-8 0L3.6 3.5a2 2 0 0 0-1.3 2.2l.6 3.5a1 1 0 0 0 1 .8H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.2a1 1 0 0 0 1-.8l.6-3.5a2 2 0 0 0-1.4-2.2z"/>',
+  cup: '<path d="M10 2v2m4-2v2M6 2v2m10 4a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/>',
+  torch: '<path d="M18 6c0 2-2 2-2 4v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V10c0-2-2-2-2-4V2h12zM6 6h12m-6 6h.01"/>',
+  glove: '<path d="M18 11V6a2 2 0 0 0-4 0m0 4V4a2 2 0 0 0-4 0v2m0 4.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15"/>',
+  phone: '<rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/>',
+  glasses: '<circle cx="6" cy="15" r="4"/><circle cx="18" cy="15" r="4"/><path d="M14 15a2 2 0 0 0-4 0M2.5 13 5 7c.7-1.3 1.4-2 3-2m13.5 8L19 7c-.7-1.3-1.5-2-3-2"/>',
+  sos: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/>',
+  ext: '<path d="M15 3h6v6M10 14 21 3m-3 10v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.8 9.8 0 0 1 6.7 2.7L21 8m0-5v5h-5m5 4a9 9 0 0 1-9 9 9.8 9.8 0 0 1-6.7-2.7L3 16m5 0H3v5"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/>',
+  msg: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+  arrow: '<path d="M5 12h14m-7-7 7 7-7 7"/>',
+  chevron: '<path d="m6 9 6 6 6-6"/>',
+  star: '<path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
+};
+const wheels = (r = 2.5, y = 16, extra = "") =>
+  `<circle cx="8.5" cy="${y}" r="${r}"${extra}/><circle cx="23.5" cy="${y}" r="${r}"${extra}/>`;
+const OFFROAD_BODY = '<path d="M5.5 14.6H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h1.3L7 3h11l3.2 3.6 5.3.9c.9.2 1.5.9 1.5 1.8v4.3a1 1 0 0 1-1 1h-1.5m-14 0h9"/><path d="M5.3 8h16M12.5 3v5M6.5 1.2h11M1.5 7.5v5"/>';
+const VEHICLE_ART = {
+  bike: '<circle cx="6.5" cy="15" r="3.5"/><circle cx="25.5" cy="15" r="3.5"/><path d="M6.5 15 10.5 9H17l5.9-3M19.5 4.5h3l3 10.5M12 15h6l5.7-6.2M9.5 9 8 7.5"/>',
+  hatchback: '<path d="M6 16H4.5a1 1 0 0 1-1-1v-4.3L6.2 6H17l5 4.6 4.5.9c.9.2 1.5 1 1.5 1.9V15a1 1 0 0 1-1 1H26m-15 0h10"/><path d="M6.6 10.6H22M12.5 6v4.6"/>' + wheels(),
+  sedan: '<path d="M6 16H4a1 1 0 0 1-1-1v-3c0-.6.4-1 1-1.1L8.5 10l3.2-3.4c.4-.4 1-.6 1.5-.6h4.6c.6 0 1.1.2 1.5.6L23 10l4.5.8c.9.2 1.5.9 1.5 1.8V15a1 1 0 0 1-1 1H26m-15 0h10"/><path d="M8.5 10H23m-7.5-4v4"/>' + wheels(),
+  suv: '<path d="M6 16H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h.8L6.5 4H20l3.5 5 4 .8c.9.2 1.5.9 1.5 1.8V15a1 1 0 0 1-1 1H26m-15 0h10"/><path d="M4.5 9h19M13.5 4v5"/>' + wheels(2.6),
+  "4x4": OFFROAD_BODY + wheels(3, 15.8),
+  "4x4_chains": OFFROAD_BODY + wheels(3, 15.8, ' stroke-dasharray="1.5 1.1" stroke-width="2.3"') +
+    '<circle cx="8.5" cy="15.8" r=".9"/><circle cx="23.5" cy="15.8" r=".9"/>',
+  tempo: '<path d="M6 16H4a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1h16.6c.5 0 .9.2 1.2.6l3.7 5.2 2.6.6c.8.2 1.4.9 1.4 1.7V15a1 1 0 0 1-1 1H26m-15 0h10"/><path d="M5.5 6h4v3.5h-4zM12 6h4v3.5h-4zm6.5 0h2.8l2.3 3.5h-5.1z"/>' + wheels(),
+  heavy: '<path d="M6 16H3.5a1 1 0 0 1-1-1V3.5A1.5 1.5 0 0 1 4 2h23.5A1.5 1.5 0 0 1 29 3.5V15a1 1 0 0 1-1 1h-2m-15 0h10"/><path d="M2.5 9H29M8 2v7m5.5-7v7M19 2v7m5.5-7v7"/>' + wheels(),
+  car: "",
+};
+VEHICLE_ART.car = VEHICLE_ART.hatchback;
+
+function ic(name, cls = "") {
+  if (VEHICLE_ART[name]) return `<svg class="ic veh ${cls}" viewBox="0 0 32 20" aria-hidden="true">${VEHICLE_ART[name]}</svg>`;
+  return `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.alert}</svg>`;
+}
+const HAZARD_IC = {
+  snow: "snow", black_ice: "ice", visibility: "fog", whiteout: "blizzard", wind: "wind", avalanche: "avalanche",
+  cold: "cold", official: "shield", news: "news", report: "users", data: "help", tunnel: "tunnel",
+};
+const PACK_IC = {
+  fuel: "fuel", chains: "link", layers: "shirt", food: "cup", tunnel: "tunnel", light: "torch",
+  gloves: "glove", battery: "phone", glasses: "glasses", sos: "sos",
+};
+const KIND_IC = { snow: "snow", ice: "ice", blocked: "ban", clear: "sun", other: "msg" };
+const STATUS_IC = { closed: "ban", "4x4_only": "4x4", open: "checkCircle", caution: "alert" };
+document.querySelectorAll("[data-ic]").forEach((el) => (el.outerHTML = ic(el.dataset.ic, el.className)));
+
+// =============== helpers ===============
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pad = (n) => String(n).padStart(2, "0");
+const hhmm = (iso) => (iso ? iso.slice(11, 16) : "");
+const weekday = (iso) => new Date(iso).toLocaleDateString("en-IN", { weekday: "short" });
+const dayTime = (iso) => `${weekday(iso)} ${hhmm(iso)}`;
+const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)} h ${pad(min % 60)} min` : `${min} min`);
+const ageText = (h) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : `${Math.round(h)} h ago`);
+const kmText = (a, b) => `km ${Math.round(a)}–${Math.round(b)}`;
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const localIso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+const state = { places: [], vehicles: [], vehicle: null, mode: "forecast", trip: null, result: null, reportKind: "snow", lines: {} };
 
 async function api(method, path, body) {
   const res = await fetch(API + path, {
@@ -17,117 +124,638 @@ async function api(method, path, body) {
   return data;
 }
 
-// ---------- map ----------
-const map = L.map("map").setView([32.4, 77.1], 10); // a view must exist before lines are added
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 17,
-  attribution: "&copy; OpenStreetMap contributors",
-}).addTo(map);
-let stretchLayer = L.layerGroup().addTo(map);
-let route = null;
-
-function drawStretches(stretches) {
-  stretchLayer.clearLayers();
-  stretches.forEach((s) => {
-    const color = COLORS[s.rating] || "#607d8b";
-    const line = L.polyline(s.coords, { color, weight: s.rating ? 8 : 5, opacity: 0.9, dashArray: s.tunnel ? "6 8" : null });
-    const hz = (s.hazards || []).filter((h) => h.level !== "green").map((h) => `<li>${esc(h.message)}</li>`).join("");
-    line.bindPopup(
-      `<strong>${esc(s.name)}</strong><br>` +
-        (s.eta ? `You reach it ~${esc(s.eta.slice(11))} · ` : "") +
-        `${Math.round(s.elev)} m` + (s.temperature != null ? ` · ${s.temperature} °C` : "") +
-        (hz ? `<ul>${hz}</ul>` : s.rating ? "<br>No hazards found." : "")
-    );
-    line.addTo(stretchLayer);
-    s._line = line;
-  });
+function toast(msg, icon = "checkCircle") {
+  const t = $("toast");
+  t.innerHTML = `${ic(icon)}<span>${esc(msg)}</span>`;
+  t.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => (t.hidden = true), 3400);
 }
 
-function drawPlaces(waypoints) {
-  waypoints.forEach((w) =>
-    L.circleMarker([w.lat, w.lon], { radius: 5, color: "#0d2b45", fillColor: "#fff", fillOpacity: 1 })
-      .bindTooltip(w.name, { permanent: false })
-      .addTo(map)
+function showError(msg) {
+  $("error").textContent = msg;
+  $("error").hidden = !msg;
+}
+
+// =============== snowfall ===============
+(function snow() {
+  const canvas = $("snow");
+  const ctx = canvas.getContext("2d");
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let flakes = [], w = 0, h = 0, running = true;
+  function resize() {
+    const r = canvas.getBoundingClientRect();
+    w = canvas.width = r.width * devicePixelRatio;
+    h = canvas.height = r.height * devicePixelRatio;
+    const n = Math.round((r.width * r.height) / 9000);
+    flakes = Array.from({ length: n }, () => ({
+      x: Math.random() * w, y: Math.random() * h, r: (Math.random() * 2.2 + 0.6) * devicePixelRatio,
+      s: Math.random() * 0.6 + 0.25, d: Math.random() * Math.PI * 2, o: Math.random() * 0.5 + 0.35,
+    }));
+  }
+  function frame(t) {
+    ctx.clearRect(0, 0, w, h);
+    for (const f of flakes) {
+      if (!still) {
+        f.y += f.s * devicePixelRatio * 1.2;
+        f.x += Math.sin(t / 1800 + f.d) * 0.35 * devicePixelRatio;
+        if (f.y > h) { f.y = -5; f.x = Math.random() * w; }
+      }
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(255,255,255,${f.o})`;
+      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (running && !still) requestAnimationFrame(frame);
+  }
+  resize();
+  window.addEventListener("resize", resize);
+  new IntersectionObserver(([e]) => {
+    const was = running;
+    running = e.isIntersecting;
+    if (running && !was) requestAnimationFrame(frame);
+  }).observe(canvas);
+  requestAnimationFrame(frame);
+})();
+
+// =============== map ===============
+const map = L.map("map", { zoomControl: true }).setView([32.4, 77.1], 9);
+const baseLayers = {
+  Map: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }),
+  Terrain: L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", {
+    maxZoom: 17,
+    attribution: 'Map data &copy; OpenStreetMap contributors, SRTM · Style &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)',
+  }),
+  Satellite: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+    maxZoom: 18, attribution: "Imagery &copy; Esri",
+  }),
+};
+baseLayers.Map.addTo(map);
+L.control.layers(baseLayers, null, { position: "topright" }).addTo(map);
+const casingLayer = L.layerGroup().addTo(map);
+const routeLayer = L.layerGroup().addTo(map);
+const placeLayer = L.layerGroup().addTo(map);
+
+function stretchPopup(s) {
+  const hz = (s.hazards || []).filter((h) => h.level !== "green").map((h) => `<li>${esc(h.message)}</li>`).join("");
+  return (
+    `<strong>${esc(s.name)}</strong>` + (s.rating ? ` <span class="pop-rate ${esc(s.rating)}">${LEVEL_TEXT[s.rating]}</span>` : "") + "<br>" +
+    (s.eta ? `You reach it ~${esc(hhmm(s.eta))} · ` : "") +
+    `${Math.round(s.elev).toLocaleString()} m` + (s.temperature != null ? ` · ${s.temperature} °C` : "") +
+    (hz ? `<ul>${hz}</ul>` : s.rating ? "<br>No hazards found." : "")
   );
 }
 
-// ---------- trip check ----------
-function localIso(d) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-$("data-mode").addEventListener("change", (e) => {
-  $("replay-wrap").hidden = e.target.value !== "replay";
-});
-
-$("trip-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const btn = $("check-btn");
-  btn.disabled = true;
-  btn.textContent = "Checking every stretch…";
-  $("error").hidden = true;
-  try {
-    const body = {
-      departure: $("departure").value,
-      vehicle: $("vehicle").value,
-      data: $("data-mode").value,
-    };
-    if (body.data === "replay") body.replay_date = $("replay-date").value;
-    const r = await api("POST", "/assess", body);
-    showVerdict(r);
-  } catch (err) {
-    $("error").textContent = err.message;
-    $("error").hidden = false;
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "Check my route";
-  }
-});
-
-function showVerdict(r) {
-  $("verdict").hidden = false;
-  $("verdict-card").className = r.status;
-  $("verdict-icon").textContent = ICONS[r.status] || "";
-  $("verdict-headline").textContent = r.headline;
-  $("verdict-source").textContent = `Data: ${r.data_source}`;
-  $("verdict-reasons").innerHTML = r.reasons.map((x) => `<li>${esc(x)}</li>`).join("");
-
-  drawStretches(r.stretches);
-  $("stretches-panel").hidden = false;
-  $("stretches").innerHTML = "";
-  r.stretches.forEach((s) => {
-    const li = document.createElement("li");
-    li.className = s.rating;
-    const hz = s.hazards.filter((h) => h.level !== "green");
-    li.innerHTML =
-      `<strong>${esc(s.name)}</strong> <span class="meta">~${esc(s.eta.slice(11))} · ${Math.round(s.elev)} m` +
-      (s.temperature != null ? ` · ${s.temperature} °C` : "") + `</span>` +
-      (hz.length ? `<ul>${hz.map((h) => `<li>${esc(h.message)}</li>`).join("")}</ul>` : "");
-    li.addEventListener("click", () => {
-      map.fitBounds(s._line.getBounds(), { maxZoom: 13 });
-      s._line.openPopup();
-    });
-    $("stretches").appendChild(li);
+function drawRoute(stretches) {
+  casingLayer.clearLayers();
+  routeLayer.clearLayers();
+  state.lines = {};
+  stretches.forEach((s) => {
+    L.polyline(s.coords, { color: "#fff", weight: 11, opacity: 0.9 }).addTo(casingLayer);
+    const line = L.polyline(s.coords, {
+      color: s.rating ? COLORS[s.rating] : ROUTE_BLUE, weight: 6, opacity: 0.95,
+      dashArray: s.tunnel ? "4 9" : null, lineCap: "round",
+    }).bindPopup(stretchPopup(s));
+    line.addTo(routeLayer);
+    state.lines[s.id] = line;
   });
 }
 
-// ---------- advisories ----------
-async function loadAdvisories() {
-  const items = await api("GET", "/advisories");
-  $("advisories").innerHTML = items
-    .map(
-      (a) =>
-        `<li><span><span class="badge s-${esc(a.status)}">${esc(STATUS_TEXT[a.status] || a.status)}</span>` +
-        `${esc(a.text)}` +
-        (a.from_km != null ? ` <em>(km ${a.from_km}–${a.to_km})</em>` : ` <em>(${esc(a.warning || "not on route")})</em>`) +
-        `</span><button data-id="${esc(a.id)}" title="Remove">✕</button></li>`
-    )
+function drawPlaces(trip) {
+  placeLayer.clearLayers();
+  const many = trip.waypoints.length > 10;
+  trip.waypoints.forEach((w, i) => {
+    const end = i === 0 || i === trip.waypoints.length - 1;
+    L.circleMarker([w.lat, w.lon], {
+      radius: end ? 7 : 4.5, color: end ? "#fff" : "#24507a", weight: end ? 3 : 2,
+      fillColor: end ? "#0b2136" : "#fff", fillOpacity: 1,
+    })
+      .bindTooltip(`${w.name} · ${w.elev.toLocaleString()} m`, {
+        permanent: end || !many, direction: "top", offset: [0, -6], className: `place-label${end ? " end" : ""}`,
+      })
+      .addTo(placeLayer);
+  });
+}
+
+function fitTrip() {
+  const pts = Object.values(state.lines).flatMap((l) => l.getLatLngs());
+  map.invalidateSize();
+  if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [36, 36] });
+}
+// The map's box changes size as fonts load and the layout settles: re-measure and re-fit when it does.
+let lastMapSize = "";
+new ResizeObserver(() => {
+  const r = $("map").getBoundingClientRect();
+  const size = `${Math.round(r.width)}x${Math.round(r.height)}`;
+  if (size !== lastMapSize && r.width > 0) {
+    lastMapSize = size;
+    fitTrip();
+  }
+}).observe($("map"));
+
+function zoomTo(ids) {
+  const pts = ids.flatMap((id) => (state.lines[id] ? state.lines[id].getLatLngs() : []));
+  if (!pts.length) return;
+  map.fitBounds(L.latLngBounds(pts), { padding: [50, 50], maxZoom: 13 });
+  if (window.innerWidth < 1100) $("map").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function highlight(ids) {
+  const on = new Set(ids || []);
+  Object.entries(state.lines).forEach(([id, line]) => {
+    if (!ids) line.setStyle({ opacity: 0.95, weight: 6 });
+    else line.setStyle(on.has(Number(id)) ? { opacity: 1, weight: 10 } : { opacity: 0.25, weight: 5 });
+  });
+}
+
+// =============== elevation profile ===============
+function drawProfile(trip, stretches) {
+  const box = $("profile");
+  const W = Math.max(320, box.clientWidth), H = 168;
+  const pl = 46, pr = 10, pt = 26, pb = 34;
+  const prof = trip.profile, total = trip.length_km;
+  const elevs = prof.map((p) => p[1]);
+  const lo = Math.floor((Math.min(...elevs) - 80) / 100) * 100, hi = Math.ceil((Math.max(...elevs) + 80) / 100) * 100;
+  const x = (km) => pl + (km / total) * (W - pl - pr);
+  const base = H - pb - 12;
+  const y = (e) => pt + (1 - (e - lo) / (hi - lo)) * (base - pt);
+  const line = prof.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
+  const area = `${line}L${x(total).toFixed(1)},${base}L${x(0).toFixed(1)},${base}Z`;
+  const mid = Math.round((lo + hi) / 200) * 100;
+
+  const band = stretches
+    .map((s) => `<rect x="${x(s.km_start)}" y="${base + 4}" width="${Math.max(1, x(s.km_end) - x(s.km_start) - 0.8)}" height="8" rx="2.5" fill="${s.rating ? COLORS[s.rating] : "#9cc7e8"}"/>`)
     .join("");
-  $("advisories").querySelectorAll("button").forEach((b) =>
+  const tunnels = trip.tunnels
+    .map((t) => {
+      const w = x(t.to_km) - x(t.from_km);
+      const name = t.name.replace(/ Tunnel$/, "");
+      return `<rect x="${x(t.from_km)}" y="${pt - 4}" width="${w}" height="${base - pt + 4}" fill="url(#hatch)" rx="3"/>` +
+        (w > 34 ? `<text x="${x(t.from_km) + w / 2}" y="${base - 7}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#334155">${esc(w > 70 ? t.name : name)}</text>` : "");
+    })
+    .join("");
+  let lastX = -99;
+  const places = trip.waypoints
+    .map((w, i) => {
+      const px = x(w.km);
+      const last = i === trip.waypoints.length - 1;
+      const label = px - lastX > 58 || last;
+      if (label) lastX = px;
+      return `<line x1="${px}" x2="${px}" y1="${pt - 4}" y2="${base}" stroke="#a9bccd" stroke-dasharray="2 3" stroke-width="1"/>` +
+        (label ? `<text x="${px}" y="${pt - 10}" text-anchor="${i === 0 ? "start" : last ? "end" : "middle"}" font-size="10.5" font-weight="600" fill="#24507a">${esc(w.name)}</text>` : "");
+    })
+    .join("");
+  const ticks = [0, total / 2, total]
+    .map((k, i) => `<text x="${x(k)}" y="${H - 6}" text-anchor="${["start", "middle", "end"][i]}" font-size="10" fill="#64748b">${Math.round(k)} km</text>`)
+    .join("");
+  const grid = [hi, mid, lo]
+    .map((e) => `<line x1="${pl}" x2="${W - pr}" y1="${y(e)}" y2="${y(e)}" stroke="#e3ecf4"/>` +
+      `<text x="${pl - 6}" y="${y(e) + 3.5}" text-anchor="end" font-size="10" fill="#64748b">${e.toLocaleString()} m</text>`)
+    .join("");
+
+  box.innerHTML =
+    `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Elevation profile of the route">
+      <defs>
+        <linearGradient id="pf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5fb0e6" stop-opacity=".55"/><stop offset="1" stop-color="#e6f2fb" stop-opacity=".25"/></linearGradient>
+        <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#e2e8f0" fill-opacity=".55"/><line x1="0" y1="0" x2="0" y2="6" stroke="#a3b3c4" stroke-width="1.4"/></pattern>
+      </defs>
+      ${grid}${tunnels}
+      <path d="${area}" fill="url(#pf)"/>
+      <path d="${line}" fill="none" stroke="${ROUTE_BLUE}" stroke-width="2.2" stroke-linejoin="round"/>
+      ${places}${band}${ticks}
+      <line id="pf-cursor" x1="0" x2="0" y1="${pt - 4}" y2="${base + 12}" stroke="#0b2136" stroke-width="1.2" visibility="hidden"/>
+      <circle id="pf-dot" r="4.5" fill="#fff" stroke="${ROUTE_BLUE}" stroke-width="2.2" visibility="hidden"/>
+      <rect id="pf-hit" x="${pl}" y="0" width="${W - pl - pr}" height="${H}" fill="transparent" style="cursor:pointer"/>
+    </svg><div class="tip" hidden></div>`;
+
+  const hit = box.querySelector("#pf-hit"), cursor = box.querySelector("#pf-cursor"), dot = box.querySelector("#pf-dot"), tip = box.querySelector(".tip");
+  const at = (ev) => {
+    const r = box.getBoundingClientRect();
+    const px = ((ev.clientX - r.left) / r.width) * W;
+    const km = Math.min(total, Math.max(0, ((px - pl) / (W - pl - pr)) * total));
+    return { px, km, s: stretches.find((s) => km >= s.km_start && km <= s.km_end) || stretches[stretches.length - 1] };
+  };
+  hit.addEventListener("mousemove", (ev) => {
+    const { px, km, s } = at(ev);
+    const e = prof.reduce((b, p) => (Math.abs(p[0] - km) < Math.abs(b[0] - km) ? p : b))[1];
+    cursor.setAttribute("x1", px); cursor.setAttribute("x2", px); cursor.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", px); dot.setAttribute("cy", y(e)); dot.setAttribute("visibility", "visible");
+    tip.hidden = false;
+    tip.style.left = `${Math.min(88, Math.max(12, (px / W) * 100))}%`;
+    tip.innerHTML = `<b>${esc(s.name)}</b><br>${Math.round(km)} km · ${Math.round(e).toLocaleString()} m` +
+      (s.eta ? ` · ~${hhmm(s.eta)}` : "") + (s.temperature != null ? ` · ${s.temperature} °C` : "") +
+      (s.rating ? ` · ${LEVEL_TEXT[s.rating]}` : "");
+    highlight([s.id]);
+  });
+  hit.addEventListener("mouseleave", () => {
+    cursor.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); tip.hidden = true; highlight(null);
+  });
+  hit.addEventListener("click", (ev) => { const { s } = at(ev); zoomTo([s.id]); state.lines[s.id]?.openPopup(); });
+}
+window.addEventListener("resize", () => {
+  if (state.trip) drawProfile(state.result ? state.result.trip : state.trip, state.result ? state.result.stretches : state.trip.stretches);
+});
+
+// =============== places & trip ===============
+function fillPlaceSelect(sel, list, value, network) {
+  const regions = [...new Set(list.map((p) => p.region))];
+  sel.innerHTML = regions
+    .map((r) => `<optgroup label="${esc(r)}">` +
+      list.filter((p) => p.region === r)
+        .map((p) => `<option value="${esc(p.name)}" ${network != null && p.network !== network ? "disabled" : ""}>${esc(p.name)}</option>`)
+        .join("") + "</optgroup>")
+    .join("");
+  sel.value = value;
+}
+
+function refreshPlaceSelects(from, to) {
+  const net = state.places.find((p) => p.name === from)?.network;
+  const sameNet = state.places.filter((p) => p.network === net && p.name !== from);
+  if (!sameNet.some((p) => p.name === to)) to = sameNet[sameNet.length - 1]?.name;
+  fillPlaceSelect($("from"), state.places, from, null);
+  fillPlaceSelect($("to"), state.places.filter((p) => p.name !== from), to, net);
+  return to;
+}
+
+function showEmpty() {
+  $("results").hidden = true;
+  $("verdict").hidden = true;
+  $("empty-state").hidden = false;
+  $("stretches-panel").hidden = true;
+}
+
+let tripToken = 0;
+async function loadTrip() {
+  const from = $("from").value, to = $("to").value;
+  const token = ++tripToken;
+  $("trip-line").innerHTML = `<span class="fact">Finding the road…</span>`;
+  try {
+    const trip = await api("GET", `/trip?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    if (token !== tripToken) return;   // the user already picked another trip
+    state.trip = trip;
+    state.result = null;
+    const tunnels = trip.tunnels.length;
+    const facts = [
+      ["route", `${trip.from} → ${trip.to}`, "main"],
+      ["milestone", `${trip.length_km.toFixed(1)} km`],
+      trip.via.length ? ["pin", `via ${trip.via.join(", ")}`] : null,
+      ["mountain", `up to ${Math.max(...trip.profile.map((p) => p[1])).toLocaleString()} m`],
+      tunnels ? ["tunnel", plural(tunnels, "tunnel")] : null,
+    ].filter(Boolean);
+    $("trip-line").innerHTML = facts.map(([i, t, c]) => `<span class="fact ${c || ""}">${ic(i)}${esc(t)}</span>`).join("");
+    $("trip-title").textContent = trip.name;
+    $("route-note").textContent = `${trip.note} ${trip.source}`;
+    $("cta-sub").textContent = `${trip.stretches.length} stretches · ${trip.length_km.toFixed(0)} km`;
+    showEmpty();
+    drawRoute(trip.stretches);
+    drawPlaces(trip);
+    fitTrip();
+    drawProfile(trip, trip.stretches);
+    const opts = [...trip.waypoints.map((w) => w.name), ...trip.tunnels.filter((t) => t.name !== "Tunnel").map((t) => t.name)];
+    $("report-place").innerHTML = [...new Set(opts)].map((n) => `<option>${esc(n)}</option>`).join("");
+    loadNews();
+    loadAdvisories();
+    loadReports();
+    showError("");
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+$("from").addEventListener("change", () => {
+  refreshPlaceSelects($("from").value, $("to").value);
+  loadTrip();
+});
+$("to").addEventListener("change", loadTrip);
+$("swap").addEventListener("click", () => {
+  const f = $("from").value, t = $("to").value;
+  refreshPlaceSelects(t, f);
+  loadTrip();
+});
+
+// =============== vehicles ===============
+function renderVehicles() {
+  $("vehicles").innerHTML = state.vehicles
+    .map((v) => `<button type="button" class="vehicle" role="radio" aria-checked="${v.id === state.vehicle}" data-id="${esc(v.id)}">
+        <span class="v-check">${ic("check")}</span>
+        <span class="v-art">${ic(v.id)}</span>
+        <span class="v-text"><span class="v-name">${esc(v.label)}</span><span class="v-blurb">${esc(v.blurb)}</span></span></button>`)
+    .join("");
+  const v = state.vehicles.find((x) => x.id === state.vehicle);
+  $("vehicle-tips").innerHTML =
+    `<span class="tips-icon">${ic("bulb")}</span><div><div class="tips-title">Snow-country tips for your ${esc(v.noun)}</div>` +
+    `<ul class="tips-list">${v.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>`;
+  $("vehicles").querySelectorAll(".vehicle").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.vehicle = b.dataset.id;
+      renderVehicles();
+      if (state.result) check();
+    })
+  );
+}
+
+// =============== data mode ===============
+function setMode(mode) {
+  state.mode = mode;
+  $("data-mode").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x.dataset.mode === mode));
+  $("replay-wrap").hidden = mode !== "replay";
+  $("mode-hint").innerHTML = `${ic(mode === "sample" ? "alert" : "info")}<span>${esc(MODE_HINT[mode])}</span>`;
+  $("mode-hint").className = `mode-hint ${mode}`;
+}
+$("data-mode").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+
+$("demo-btn").addEventListener("click", () => {
+  setMode("sample");
+  const d = new Date();
+  d.setHours(7, 0, 0, 0);
+  $("departure").value = localIso(d);
+  check();
+});
+
+// =============== check ===============
+async function check() {
+  const btn = $("check-btn");
+  const v = state.vehicles.find((x) => x.id === state.vehicle);
+  btn.disabled = true;
+  btn.querySelector(".cta-text").innerHTML = `<span class="spinner"></span>Checking ${state.trip ? state.trip.stretches.length : ""} stretches…`;
+  showError("");
+  try {
+    const body = {
+      from: $("from").value, to: $("to").value, departure: $("departure").value,
+      vehicle: state.vehicle, data: state.mode,
+    };
+    if (state.mode === "replay") body.replay_date = $("replay-date").value;
+    const r = await api("POST", "/assess", body);
+    state.result = r;
+    renderResult(r, v);
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.querySelector(".cta-text").innerHTML = `Check my route ${ic("arrow")}`;
+  }
+}
+$("check-btn").addEventListener("click", check);
+
+function joinWords(list) {
+  return list.length <= 1 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+}
+
+function leaveAt(time) {
+  $("departure").value = time;
+  check();
+}
+
+function safeWindows(opts) {
+  const out = [];
+  let start = null;
+  opts.forEach((o, i) => {
+    if (o.safe && start === null) start = i;
+    const last = i === opts.length - 1;
+    if (start !== null && (!o.safe || last)) {
+      out.push([opts[start].time, opts[o.safe ? i : i - 1].time, start]);
+      start = null;
+    }
+  });
+  return out;
+}
+
+function renderVerdict(r) {
+  const v = r.vehicle, dep = r.departure;
+  const bad = r.issues.filter((i) => i.level === "red" || i.level === "closed");
+  const cautions = r.issues.filter((i) => i.level === "yellow");
+  const badWords = joinWords([...new Set(bad.map((i) => i.title.toLowerCase()))].slice(0, 3));
+  let icon, kicker, head, sub, action = "";
+  if (r.status === "go") {
+    icon = "checkCircle"; kicker = "Verdict · good to go";
+    head = cautions.length ? "Go, carefully" : "Good to go";
+    sub = cautions.length
+      ? `Leaving at ${hhmm(dep)} in your ${v.noun}: no red flags, but ${plural(cautions.length, "thing")} to watch below.`
+      : `No red flags for your ${v.noun} if you leave at ${hhmm(dep)}.`;
+  } else if (r.status === "wait") {
+    const hrs = Math.round((new Date(r.best_departure) - new Date(dep)) / 36e5);
+    icon = "hourglass"; kicker = `Verdict · don't leave at ${hhmm(dep)}`;
+    head = `Wait. Leave at ${dayTime(r.best_departure)}`;
+    sub = `Leaving at ${hhmm(dep)} runs into ${badWords}. Leaving ${hrs} h later avoids every red stretch for your ${v.noun}.`;
+    action = `<button type="button" class="verdict-action" data-time="${esc(r.best_departure)}">Check ${esc(hhmm(r.best_departure))} instead ${ic("arrow")}</button>`;
+  } else {
+    icon = "stop"; kicker = "Verdict · stay put";
+    head = "Don't go in the next 24 hours";
+    sub = `${badWords.charAt(0).toUpperCase() + badWords.slice(1)} on your route, and no departure time in the next 24 hours avoids them for your ${v.noun}.`;
+  }
+  $("verdict").className = `verdict ${r.status}`;
+  $("verdict").hidden = false;
+  $("verdict-icon").innerHTML = ic(icon);
+  $("verdict-kicker").textContent = kicker;
+  $("verdict-headline").textContent = head;
+  $("verdict-sub").textContent = sub;
+  $("verdict-actions").innerHTML = action;
+  $("verdict-actions").querySelector("button")?.addEventListener("click", (e) => leaveAt(e.currentTarget.dataset.time));
+
+  const st = r.stats;
+  $("stats").innerHTML = [
+    ["milestone", `${st.distance_km} km`, "distance"],
+    ["timer", duration(st.drive_minutes), `drive time`],
+    ["mountain", `${st.max_elev.toLocaleString()} m`, "highest point"],
+    ["thermo", st.min_temp != null ? `${Math.round(st.min_temp)} °C` : "–", "coldest on the way"],
+    ["alert", `${st.counts.red + st.counts.closed} of ${r.stretches.length}`, "stretches red"],
+  ].map(([i, b, s]) => `<div class="stat">${ic(i)}<div><b>${esc(b)}</b><span>${esc(s)}</span></div></div>`).join("");
+  $("verdict-source").innerHTML = ic("info") + esc(
+    `Data: ${r.data_source}` + (r.data_mode === "forecast" ? ` · ${plural(r.news_used, "road news item")} used` : "") +
+    (r.news_errors && r.news_errors.length ? ` · ${r.news_errors[0]}` : ""));
+}
+
+function renderLeave(r) {
+  const opts = r.departure_options;
+  const wins = safeWindows(opts);
+  const span = (w) => (w[0] === w[1] ? dayTime(w[0]) : `${dayTime(w[0])} – ${hhmm(w[1])}`);
+  let cls, icon, text;
+  if (!wins.length) {
+    cls = "bad"; icon = "stop";
+    text = `<b>No safe time to leave in the next 24 hours</b> for your ${esc(r.vehicle.noun)}.`;
+  } else if (wins[0][2] === 0) {
+    cls = "good"; icon = "checkCircle";
+    text = `<b>Your time works.</b> Safe to leave ${esc(span(wins[0]))}` + (wins.length > 1 ? `, and again ${esc(wins.slice(1, 3).map(span).join(", "))}` : "") + ".";
+  } else {
+    cls = "good"; icon = "clock";
+    text = `<b>Safe to leave ${esc(span(wins[0]))}</b>` + (wins.length > 1 ? `, or ${esc(wins.slice(1, 3).map(span).join(", "))}` : "") + ".";
+  }
+  $("leave-summary").className = `leave-summary ${cls}`;
+  $("leave-summary").innerHTML = `${ic(icon)}<span>${text}</span>`;
+
+  const bestIdx = r.best_departure && r.status === "wait" ? opts.findIndex((o) => o.time === r.best_departure) : -1;
+  $("leave-strip").innerHTML = opts
+    .map((o, i) => {
+      const label = i % 3 === 0 ? (hhmm(o.time) === "00:00" ? weekday(o.time) : hhmm(o.time)) : "";
+      return `<button type="button" class="slot${i === 0 ? " current" : ""}${i === bestIdx ? " best" : ""}" data-time="${esc(o.time)}"
+        title="Leave ${esc(dayTime(o.time))}: ${esc(LEVEL_TEXT[o.level])}${i === 0 ? " (your time)" : ""}">
+        ${i === bestIdx ? `<span class="tag">${ic("star")}Best</span>` : ""}<span class="bar ${esc(o.level)}"></span>
+        <span class="lbl">${esc(label)}</span></button>`;
+    })
+    .join("");
+  $("leave-strip").querySelectorAll(".slot").forEach((b) => b.addEventListener("click", () => leaveAt(b.dataset.time)));
+}
+
+function issueCard(i, n) {
+  const where = i.from === i.to ? i.from : `${i.from} → ${i.to}`;
+  const when = hhmm(i.eta_from) === hhmm(i.eta_to) ? `~${hhmm(i.eta_from)}` : `${hhmm(i.eta_from)}–${hhmm(i.eta_to)}`;
+  const src = i.link
+    ? `<div class="issue-src">${ic("news")}<a href="${esc(i.link)}" target="_blank" rel="noopener noreferrer">${esc(i.publisher || "Read the report")}${ic("ext")}</a>${i.published ? `<span>· ${esc(dayTime(i.published))}</span>` : ""}</div>`
+    : "";
+  return `<article class="issue ${esc(i.level)}" data-n="${n}" title="Click to show on the map">
+      <div class="issue-icon">${ic(HAZARD_IC[i.type] || "alert")}</div>
+      <div class="issue-body">
+        <div class="issue-top"><h4>${esc(i.title)}</h4><span class="pill ${esc(i.level)}">${LEVEL_TEXT[i.level]}</span></div>
+        <p class="issue-summary">${esc(i.summary)}</p>
+        <div class="issue-meta">
+          <span class="meta-chip">${ic("pin")}${esc(where)} <em>${kmText(i.km_from, i.km_to)}</em></span>
+          <span class="meta-chip">${ic("clock")}You're there ${esc(when)}</span>
+        </div>
+        ${i.advice ? `<div class="issue-advice">${ic("bulb")}<span>${esc(i.advice)}</span></div>` : ""}${src}
+      </div></article>`;
+}
+
+function renderIssues(r) {
+  const real = r.issues.filter((i) => i.level !== "green" || i.type === "news" || i.type === "official");
+  $("issue-count").textContent = real.length ? `${plural(real.length, "item")}, most serious first` : "";
+  const groups = [
+    ["Dangerous", (i) => i.level === "red" || i.level === "closed", "red"],
+    ["Be careful", (i) => i.level === "yellow", "yellow"],
+    ["Good news", (i) => i.level === "green", "green"],
+  ];
+  $("issues").innerHTML = real.length
+    ? groups.map(([title, test, lvl]) => {
+      const items = real.filter(test);
+      if (!items.length) return "";
+      return `<div class="issue-group"><div class="group-head"><i class="sw ${lvl}"></i>${title}<span class="n">${items.length}</span></div>` +
+        items.map((i) => issueCard(i, real.indexOf(i))).join("") + "</div>";
+    }).join("")
+    : `<div class="all-clear">${ic("checkCircle")}Nothing to flag on any stretch at the times you'll be there.</div>`;
+  $("issues").querySelectorAll(".issue").forEach((el) => {
+    const iss = real[Number(el.dataset.n)];
+    el.addEventListener("mouseenter", () => highlight(iss.stretch_ids));
+    el.addEventListener("mouseleave", () => highlight(null));
+    el.addEventListener("click", (ev) => { if (!ev.target.closest("a")) zoomTo(iss.stretch_ids); });
+  });
+}
+
+function renderPack(r) {
+  $("pack").innerHTML = r.pack
+    .map((p) => `<li><button type="button" aria-pressed="false">
+        <span class="box">${ic("check")}</span><span class="p-icon">${ic(PACK_IC[p.id] || "backpack")}</span>
+        <span class="p-text"><b>${esc(p.text)}</b><span>${esc(p.detail || "")}</span></span></button></li>`)
+    .join("");
+  const count = () => {
+    const done = $("pack").querySelectorAll(".done").length;
+    $("pack-count").textContent = `${done} of ${r.pack.length} ready`;
+  };
+  $("pack").querySelectorAll("button").forEach((b) =>
+    b.addEventListener("click", () => {
+      const li = b.parentElement;
+      li.classList.toggle("done");
+      b.setAttribute("aria-pressed", li.classList.contains("done"));
+      count();
+    })
+  );
+  count();
+}
+
+function renderStretches(r) {
+  $("stretches-panel").hidden = false;
+  $("stretch-hint").textContent = `${r.stretches.length} stretches of ~${Math.round(r.stats.distance_km / r.stretches.length)} km, with the time you reach each`;
+  $("stretches").innerHTML = r.stretches
+    .map((s) => {
+      const hz = s.hazards.filter((h) => h.level !== "green");
+      const seen = new Set();
+      const chips = hz.filter((h) => !seen.has(h.type) && seen.add(h.type))
+        .map((h) => `<span class="hz ${esc(h.level)}" title="${esc(h.message)}">${ic(HAZARD_IC[h.type] || "alert")}</span>`).join("");
+      const cond = chips || (s.tunnel ? `<span class="cond-tunnel">${ic("tunnel")}Tunnel</span>` : `<span class="cond-clear">Clear</span>`);
+      return `<tr data-id="${s.id}">
+        <td class="t-time">${esc(hhmm(s.eta))}</td>
+        <td><div class="t-name"><span class="dot ${esc(s.rating)}" title="${esc(LEVEL_TEXT[s.rating])}"></span><b>${esc(s.name)}</b><span>${kmText(s.km_start, s.km_end)}</span></div></td>
+        <td class="num">${Math.round(s.elev).toLocaleString()} m</td>
+        <td class="num">${s.temperature != null ? `${s.temperature} °C` : "–"}</td>
+        <td><div class="cond">${cond}</div></td></tr>`;
+    })
+    .join("");
+  $("stretches").querySelectorAll("tr").forEach((tr) =>
+    tr.addEventListener("click", () => {
+      const id = Number(tr.dataset.id);
+      zoomTo([id]);
+      state.lines[id]?.openPopup();
+    })
+  );
+}
+
+function renderResult(r) {
+  $("empty-state").hidden = true;
+  $("results").hidden = false;
+  renderVerdict(r);
+  renderLeave(r);
+  renderIssues(r);
+  renderPack(r);
+  drawRoute(r.stretches);
+  fitTrip();
+  drawProfile(r.trip, r.stretches);
+  renderStretches(r);
+  const top = $("verdict").getBoundingClientRect().top;
+  if (top < 0 || top > window.innerHeight * 0.7) $("verdict").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// =============== road status (news) ===============
+function rangeText(ranges) {
+  return ranges && ranges.length ? ranges.map((r) => kmText(r[0], r[1])).join(", ") : "";
+}
+function statusBadge(status, label) {
+  return `<span class="badge s-${esc(status)}">${ic(STATUS_IC[status] || "alert")}${esc(label || STATUS_TEXT[status] || status)}</span>`;
+}
+
+async function loadNews(refresh = false) {
+  if (!state.trip) return;
+  const q = `/news?from=${encodeURIComponent(state.trip.from)}&to=${encodeURIComponent(state.trip.to)}${refresh ? "&refresh=1" : ""}`;
+  $("news").innerHTML = `<li class="empty-row">Reading the latest headlines…</li>`;
+  const token = tripToken;
+  try {
+    const n = await api("GET", q);
+    if (token !== tripToken) return;
+    const active = n.items.filter((i) => i.active).length;
+    $("news-meta").innerHTML = esc(
+      `Updated ${n.fetched_at ? n.fetched_at.slice(11) : "just now"} · ${plural(n.items.length, "headline")} about your roads in the last 2 days, ` +
+      `${active} recent enough to count`) + (n.errors.length ? ` · <span class="warn">${esc(n.errors[0])}</span>` : "");
+    $("news").innerHTML = n.items.length
+      ? n.items.map((i) => `<li class="${i.active ? "" : "old"}">
+          ${statusBadge(i.status, i.status === "caution" ? i.topic || "Caution" : null)}
+          <div><a href="${esc(i.link)}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>
+            <div class="meta">${esc(i.publisher)} · ${esc(ageText(i.age_h))} · on your route ${esc(rangeText(i.ranges))}${esc(i.places.length ? ` (${i.places.join(", ")})` : "")}${i.active ? "" : `<span class="old-tag">older than ${n.active_hours} h, not used</span>`}</div></div>
+          <span></span></li>`).join("")
+      : `<li class="empty-row">${ic("checkCircle")}No closures or warnings for these roads in the news in the last 2 days.</li>`;
+  } catch (err) {
+    $("news").innerHTML = `<li class="empty-row">Couldn't read the news: ${esc(err.message)}</li>`;
+  }
+}
+$("news-refresh").addEventListener("click", () => loadNews(true));
+
+// =============== official notices ===============
+async function loadAdvisories() {
+  if (!state.trip) return;
+  const token = tripToken;
+  const items = await api("GET", `/advisories?from=${encodeURIComponent(state.trip.from)}&to=${encodeURIComponent(state.trip.to)}`);
+  if (token !== tripToken) return;
+  $("advisories").innerHTML = items.length
+    ? items.slice().reverse().map((a) => `<li>
+        ${statusBadge(a.status)}
+        <div>${esc(a.text)}<div class="meta">${a.ranges && a.ranges.length ? `On your route: ${esc(rangeText(a.ranges))}` : esc(a.warning || "Not on this trip")}${a.valid_until ? ` · until ${esc(dayTime(a.valid_until))}` : ""}</div></div>
+        <button class="x" data-id="${esc(a.id)}" title="Remove this notice" aria-label="Remove this notice">${ic("x")}</button></li>`).join("")
+    : `<li class="empty-row">No official notices added. When present, they override the forecast.</li>`;
+  $("advisories").querySelectorAll(".x").forEach((b) =>
     b.addEventListener("click", async () => {
       await api("DELETE", `/advisories/${b.dataset.id}`);
       loadAdvisories();
+      toast("Notice removed");
+      if (state.result) check();
     })
   );
 }
@@ -135,52 +763,67 @@ async function loadAdvisories() {
 $("advisory-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
-    await api("POST", "/advisories", { text: $("advisory-text").value, valid_until: $("advisory-until").value || null });
+    const a = await api("POST", "/advisories", { text: $("advisory-text").value, valid_until: $("advisory-until").value || null });
     $("advisory-text").value = "";
+    toast(a.warning || `Notice added: ${STATUS_TEXT[a.status] || a.status}${a.places.length ? ` · ${a.places.join(", ")}` : ""}`, a.warning ? "alert" : "checkCircle");
     loadAdvisories();
+    if (state.result) check();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, "alert");
   }
 });
 
-// ---------- reports ----------
+// =============== traveller reports ===============
+$("report-kind").querySelectorAll("button").forEach((b) =>
+  b.addEventListener("click", () => {
+    state.reportKind = b.dataset.kind;
+    $("report-kind").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  })
+);
+
 async function loadReports() {
   const items = await api("GET", "/reports");
-  $("reports").innerHTML = items
-    .slice(-10)
-    .reverse()
-    .map((r) => `<li><span><strong>${esc(r.place)}</strong>: ${esc(r.kind)} ${esc(r.note)}</span><span>${esc(r.created_at.slice(11, 16))}</span></li>`)
-    .join("");
+  const onTrip = new Set([...(state.trip?.waypoints || []).map((w) => w.name), ...(state.trip?.tunnels || []).map((t) => t.name)]);
+  const mine = items.filter((r) => onTrip.has(r.place)).slice(-8).reverse();
+  const ago = (iso) => ageText((Date.now() - new Date(iso)) / 36e5);
+  $("reports").innerHTML = mine.length
+    ? mine.map((r) => `<li><span class="badge k-report k-${esc(r.kind)}">${ic(KIND_IC[r.kind] || "msg")}${esc(r.kind)}</span>
+        <div><strong>${esc(r.place)}</strong>${r.note ? `: ${esc(r.note)}` : ""}<div class="meta">${esc(ago(r.created_at))}</div></div><span></span></li>`).join("")
+    : `<li class="empty-row">No reports on this route yet.</li>`;
 }
 
 $("report-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
-    await api("POST", "/reports", { place: $("report-place").value, kind: $("report-kind").value, note: $("report-note").value });
+    await api("POST", "/reports", { from: state.trip.from, to: state.trip.to, place: $("report-place").value, kind: state.reportKind, note: $("report-note").value });
     $("report-note").value = "";
+    toast("Thanks! Your report is live for the next few hours.");
     loadReports();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, "alert");
   }
 });
 
-// ---------- start ----------
+// =============== start ===============
 (async function init() {
   const now = new Date();
   now.setMinutes(0, 0, 0);
   $("departure").value = localIso(now);
+  const lastWeek = new Date(Date.now() - 7 * 864e5);
+  $("replay-date").value = localIso(lastWeek).slice(0, 10);
+  setMode("forecast");
   try {
-    route = await api("GET", "/route");
-    $("route-name").textContent = route.name;
-    $("route-note").textContent = route.note;
-    $("report-place").innerHTML = route.waypoints.map((w) => `<option>${esc(w.name)}</option>`).join("");
-    drawPlaces(route.waypoints);
-    drawStretches(route.stretches);
-    map.fitBounds(L.latLngBounds(route.stretches.flatMap((s) => s.coords)), { padding: [30, 30] });
-    loadAdvisories();
-    loadReports();
+    const [p, v] = await Promise.all([api("GET", "/places"), api("GET", "/vehicles")]);
+    state.places = p.places;
+    state.vehicles = v.vehicles;
+    state.vehicle = v.default;
+    const regions = new Set(p.places.map((x) => x.region)).size;
+    $("road-count").innerHTML = `${ic("route")}${p.places.length} towns · ${regions} regions`;
+    const to = refreshPlaceSelects(p.default.from, p.default.to);
+    $("to").value = to;
+    renderVehicles();
+    await loadTrip();
   } catch (err) {
-    $("error").textContent = `Could not reach the API at "${API}": ${err.message}`;
-    $("error").hidden = false;
+    showError(`Could not reach the API at "${API}": ${err.message}`);
   }
 })();

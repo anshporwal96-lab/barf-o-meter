@@ -4,104 +4,265 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Barf-o-Meter · Know the snow before you go</title>
+  <meta name="description" content="Stretch-by-stretch snow, ice and closure alerts for Himalayan road trips, for your vehicle, at the hour you'll be there.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%230c2a4a'/%3E%3Cstop offset='1' stop-color='%231d6fd8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cg stroke='white' stroke-width='4' stroke-linecap='round' fill='none'%3E%3Cpath d='M32 12v40M14.7 22l34.6 20M14.7 42l34.6-20'/%3E%3Cpath d='M26 15l6 5 6-5M26 49l6-5 6 5' stroke-width='3'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <h1>❄️ Barf-o-Meter</h1>
-    <p class="tagline">Know the snow before you go</p>
+  <header class="hero">
+    <canvas id="snow" aria-hidden="true"></canvas>
+    <div class="topbar">
+      <a class="brand" href="#" aria-label="Barf-o-Meter home">
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 64 64">
+            <g fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M32 6v52M9.5 19l45 26M9.5 45l45-26"/>
+              <path d="M25 9l7 7 7-7M25 55l7-7 7 7M8 28l9.5-2.5L15 16M56 36l-9.5 2.5L49 48M8 36l9.5 2.5L15 48M56 28l-9.5-2.5L49 16"/>
+            </g>
+          </svg>
+        </span>
+        <span>
+          <span class="brand-name">Barf-o-Meter</span>
+          <span class="brand-tag">Know the snow before you go</span>
+        </span>
+      </a>
+      <div class="top-chips">
+        <span class="chip"><span class="pulse"></span>Live forecast &amp; road news</span>
+        <span class="chip" id="road-count"><i data-ic="route"></i>Mountain roads</span>
+        <span class="chip"><i data-ic="car"></i>8 vehicle types</span>
+      </div>
+    </div>
+    <div class="hero-inner">
+      <h1 class="hero-title">Is the road safe <span>when you'll be on it?</span></h1>
+      <p class="hero-copy">Snow, black ice, whiteouts and closures, checked stretch by stretch for your vehicle, at the hour you reach each one.</p>
+    </div>
+    <svg class="ridges" viewBox="0 0 1440 220" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="rg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b6b96"/><stop offset="1" stop-color="#1d3f63"/></linearGradient>
+        <linearGradient id="rg2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#27507a"/><stop offset="1" stop-color="#132f4d"/></linearGradient>
+      </defs>
+      <path fill="url(#rg1)" opacity=".55" d="M0 150 L120 70 L210 120 L330 40 L450 115 L560 60 L690 130 L800 50 L930 120 L1050 35 L1170 110 L1290 65 L1440 120 V220 H0Z"/>
+      <path fill="#e9f3fb" opacity=".85" d="M330 40 L362 62 L344 60 L330 72 L316 58 L298 62Z M800 50 L830 72 L812 69 L800 80 L786 68 L770 71Z M1050 35 L1084 60 L1064 57 L1050 70 L1035 57 L1016 60Z"/>
+      <path fill="url(#rg2)" d="M0 180 L90 120 L190 165 L300 95 L420 160 L540 105 L660 170 L770 112 L880 168 L1000 100 L1120 160 L1240 110 L1350 150 L1440 130 V220 H0Z"/>
+      <path fill="#f4f9fd" opacity=".9" d="M300 95 L326 113 L310 112 L300 121 L289 111 L274 113Z M770 112 L794 128 L780 127 L770 135 L760 126 L746 128Z M1000 100 L1026 118 L1010 116 L1000 126 L989 116 L974 118Z"/>
+      <path fill="#eef4f9" d="M0 205 C240 185 420 212 720 198 C1000 186 1200 210 1440 196 V220 H0Z"/>
+    </svg>
   </header>
 
-  <main>
-    <section class="panel" id="trip">
-      <h2 id="route-name">Loading route…</h2>
-      <form id="trip-form">
-        <label>Leaving at
+  <main class="wrap">
+    <!-- ============ PLANNER ============ -->
+    <section class="card planner" aria-labelledby="plan-title">
+      <h2 id="plan-title" class="sr-only">Plan your trip</h2>
+      <div class="trip-bar">
+        <label class="field f-from">
+          <span class="field-label"><i data-ic="pin"></i>From</span>
+          <select id="from"></select>
+        </label>
+        <button id="swap" class="swap" type="button" title="Swap from and to" aria-label="Swap from and to"><i data-ic="swap"></i></button>
+        <label class="field f-to">
+          <span class="field-label"><i data-ic="flag"></i>To</span>
+          <select id="to"></select>
+        </label>
+        <label class="field f-when">
+          <span class="field-label"><i data-ic="clock"></i>Leaving at</span>
           <input type="datetime-local" id="departure" required>
         </label>
-        <label>Vehicle
-          <select id="vehicle">
-            <option value="2wd">Car / hatchback (2WD)</option>
-            <option value="4x4">4×4 with chains</option>
-          </select>
-        </label>
-        <label>Weather data
-          <select id="data-mode">
-            <option value="forecast">Live forecast</option>
-            <option value="replay">Replay a past day</option>
-            <option value="sample">Sample storm (offline demo)</option>
-          </select>
-        </label>
-        <label id="replay-wrap" hidden>Date to replay
-          <input type="date" id="replay-date">
-        </label>
-        <button type="submit" id="check-btn">Check my route</button>
-      </form>
-
-      <div id="verdict" hidden>
-        <div id="verdict-card">
-          <div id="verdict-icon"></div>
-          <div>
-            <div id="verdict-headline"></div>
-            <div id="verdict-source"></div>
+        <div class="field f-data">
+          <span class="field-label"><i data-ic="cloud"></i>Weather data</span>
+          <div class="seg" id="data-mode" role="radiogroup" aria-label="Weather data">
+            <button type="button" data-mode="forecast" aria-pressed="true">Forecast</button>
+            <button type="button" data-mode="replay" aria-pressed="false">Past day</button>
+            <button type="button" data-mode="sample" aria-pressed="false">Demo storm</button>
           </div>
         </div>
-        <ul id="verdict-reasons"></ul>
       </div>
-      <div id="error" class="error" hidden></div>
-    </section>
 
-    <section id="map-wrap">
-      <div id="map"></div>
-      <div class="legend">
-        <span><i class="dot green"></i>OK</span>
-        <span><i class="dot yellow"></i>Caution</span>
-        <span><i class="dot red"></i>Dangerous</span>
-        <span><i class="dot closed"></i>Closed</span>
+      <div class="trip-sub">
+        <div class="trip-facts" id="trip-line"><span class="fact">Loading roads…</span></div>
+        <label class="replay" id="replay-wrap" hidden><span>Day to replay</span><input type="date" id="replay-date"></label>
+        <p class="mode-hint" id="mode-hint"></p>
       </div>
+
+      <div class="vehicle-block">
+        <div class="block-head">
+          <h2>What are you driving?</h2>
+          <span class="block-note">Snow, ice and wind limits change with the vehicle.</span>
+        </div>
+        <div class="vehicles" id="vehicles" role="radiogroup" aria-label="Vehicle type"></div>
+      </div>
+
+      <div class="planner-foot">
+        <div class="vehicle-tips" id="vehicle-tips"></div>
+        <button class="cta" id="check-btn" type="button">
+          <span class="cta-text">Check my route <i data-ic="arrow"></i></span>
+          <span class="cta-sub" id="cta-sub"></span>
+        </button>
+      </div>
+      <div id="error" class="error" role="alert" hidden></div>
     </section>
 
-    <section class="panel" id="stretches-panel" hidden>
-      <h2>Stretch by stretch</h2>
-      <ol id="stretches"></ol>
+    <!-- ============ VERDICT ============ -->
+    <section class="verdict" id="verdict" hidden aria-live="polite">
+      <svg class="verdict-peaks" viewBox="0 0 600 200" preserveAspectRatio="xMaxYMax meet" aria-hidden="true">
+        <path fill="#fff" d="M0 200 L120 90 L180 130 L290 30 L380 120 L450 70 L600 170 V200Z"/>
+        <path fill="#fff" opacity=".6" d="M290 30 L318 56 L300 52 L290 62 L278 52 L262 56Z M450 70 L470 88 L458 86 L450 94 L442 86 L430 88Z"/>
+      </svg>
+      <div class="verdict-body">
+        <div class="verdict-icon" id="verdict-icon"></div>
+        <div class="verdict-text">
+          <div class="verdict-kicker" id="verdict-kicker"></div>
+          <h2 class="verdict-headline" id="verdict-headline"></h2>
+          <p class="verdict-sub" id="verdict-sub"></p>
+        </div>
+        <div class="verdict-actions" id="verdict-actions"></div>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div class="verdict-source" id="verdict-source"></div>
     </section>
 
-    <section class="panel">
-      <h2>📢 Official advisory inbox</h2>
-      <p class="hint">Paste a police / PWD / district notice. It is read and placed on the route. Official advisories override the forecast.</p>
-      <form id="advisory-form">
-        <textarea id="advisory-text" rows="3" placeholder="e.g. Manali-Leh highway closed beyond Solang Nala due to fresh snowfall." required></textarea>
-        <label>Valid until (optional) <input type="datetime-local" id="advisory-until"></label>
-        <button type="submit">Add advisory</button>
-      </form>
-      <ul id="advisories" class="items"></ul>
-    </section>
+    <!-- ============ RESULTS + MAP ============ -->
+    <div class="main-grid">
+      <div class="left-col">
+        <section class="card empty" id="empty-state">
+          <h3>How it works</h3>
+          <ol class="how">
+            <li><span class="how-icon"><i data-ic="route"></i></span><div><b>Pick your trip</b><span>Any two towns on 6 mountain roads, in either direction.</span></div></li>
+            <li><span class="how-icon"><i data-ic="car"></i></span><div><b>Pick your vehicle</b><span>A scooter and a 4×4 with chains face very different roads.</span></div></li>
+            <li><span class="how-icon"><i data-ic="checkCircle"></i></span><div><b>Get a clear answer</b><span>Go, wait, or don't go, with the best time to leave and what to watch for.</span></div></li>
+          </ol>
+          <div class="empty-foot">
+            <span>No snow in the forecast today? See what a storm day looks like.</span>
+            <button class="ghost" id="demo-btn" type="button"><i data-ic="blizzard"></i>Try the demo storm</button>
+          </div>
+        </section>
 
-    <section class="panel">
-      <h2>🚗 Traveller reports</h2>
-      <p class="hint">What is it like on the road right now? Reports fade after a few hours.</p>
-      <form id="report-form">
-        <select id="report-place"></select>
-        <select id="report-kind">
-          <option value="snow">Snow on road</option>
-          <option value="ice">Ice / slippery</option>
-          <option value="blocked">Blocked / stuck traffic</option>
-          <option value="clear">Clear</option>
-          <option value="other">Other</option>
-        </select>
-        <input id="report-note" maxlength="200" placeholder="Note (optional)">
-        <button type="submit">Report</button>
-      </form>
-      <ul id="reports" class="items"></ul>
-    </section>
+        <div id="results" hidden>
+          <section class="card leave-card">
+            <div class="card-head">
+              <h3><i data-ic="clock"></i>When to leave</h3>
+              <div class="legend">
+                <span><i class="sw green"></i>Clear</span><span><i class="sw yellow"></i>Caution</span><span><i class="sw red"></i>Risky</span>
+              </div>
+            </div>
+            <p class="leave-summary" id="leave-summary"></p>
+            <div class="leave-strip" id="leave-strip"></div>
+            <p class="hint">Each bar is a departure time over the next 24 hours. Tap one to check it.</p>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h3><i data-ic="alert"></i>What to watch out for</h3>
+              <span class="count" id="issue-count"></span>
+            </div>
+            <div id="issues" class="issues"></div>
+          </section>
+
+          <section class="card pack-card">
+            <div class="card-head">
+              <h3><i data-ic="backpack"></i>Before you go</h3>
+              <span class="count" id="pack-count"></span>
+            </div>
+            <ul id="pack" class="pack"></ul>
+          </section>
+        </div>
+      </div>
+
+      <div class="right-col">
+        <section class="card map-card">
+          <div class="card-head">
+            <h3 id="trip-title">Your route</h3>
+            <div class="legend">
+              <span><i class="sw green"></i>OK</span><span><i class="sw yellow"></i>Caution</span>
+              <span><i class="sw red"></i>Dangerous</span><span><i class="sw closed"></i>Closed</span>
+            </div>
+          </div>
+          <div id="map"></div>
+          <div class="profile-wrap">
+            <div class="profile-head"><span>Elevation along the road</span><span class="hint">Hover for details · click to zoom</span></div>
+            <div id="profile" class="profile"></div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <details class="card stretches-card" id="stretches-panel" hidden>
+      <summary>
+        <h3><i data-ic="road"></i>Stretch by stretch</h3>
+        <span class="hint" id="stretch-hint">Every ~3 km, with the time you reach it</span>
+        <span class="chev"><i data-ic="chevron"></i></span>
+      </summary>
+      <div class="table-wrap">
+        <table class="stretch-table">
+          <thead><tr><th>Time</th><th>Stretch</th><th class="num">Height</th><th class="num">Temp</th><th>Conditions</th></tr></thead>
+          <tbody id="stretches"></tbody>
+        </table>
+      </div>
+    </details>
+
+    <!-- ============ FEEDS ============ -->
+    <div class="feeds">
+      <section class="card">
+        <div class="card-head">
+          <h3><i data-ic="radio"></i>Road status <span class="auto-badge">Auto</span></h3>
+          <button class="ghost small" id="news-refresh" type="button" title="Fetch the latest headlines"><i data-ic="refresh"></i>Refresh</button>
+        </div>
+        <p class="feed-meta" id="news-meta">Read automatically from news headlines for every road on your trip.</p>
+        <ul id="news" class="feed"></ul>
+
+        <div class="sub-head"><h4><i data-ic="shield"></i>Official notices</h4></div>
+        <ul id="advisories" class="feed"></ul>
+        <details class="add-notice">
+          <summary><i data-ic="plus"></i>Add an official notice by hand</summary>
+          <p class="hint">Paste a police, PWD or district notice. It's placed on every road it mentions and overrides the forecast.</p>
+          <form id="advisory-form" class="stack">
+            <textarea id="advisory-text" rows="3" placeholder="e.g. Manali-Leh highway closed beyond Solang Nala due to fresh snowfall." required></textarea>
+            <div class="row">
+              <label class="field"><span class="field-label">Valid until (optional)</span><input type="datetime-local" id="advisory-until"></label>
+              <button type="submit" class="btn"><i data-ic="plus"></i>Add notice</button>
+            </div>
+          </form>
+        </details>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h3><i data-ic="users"></i>Traveller reports</h3></div>
+        <p class="feed-meta">On the road right now? Tell others what it's like. Reports fade after a few hours.</p>
+        <form id="report-form" class="stack">
+          <label class="field"><span class="field-label">Where</span><select id="report-place"></select></label>
+          <div class="field">
+            <span class="field-label">What's it like</span>
+            <div class="kind-chips" id="report-kind" role="radiogroup" aria-label="What is it like">
+              <button type="button" data-kind="snow" aria-pressed="true"><i data-ic="snow"></i>Snow</button>
+              <button type="button" data-kind="ice" aria-pressed="false"><i data-ic="ice"></i>Ice</button>
+              <button type="button" data-kind="blocked" aria-pressed="false"><i data-ic="ban"></i>Blocked</button>
+              <button type="button" data-kind="clear" aria-pressed="false"><i data-ic="sun"></i>Clear</button>
+              <button type="button" data-kind="other" aria-pressed="false"><i data-ic="msg"></i>Other</button>
+            </div>
+          </div>
+          <input id="report-note" maxlength="200" placeholder="Note (optional), e.g. chains needed after the bridge">
+          <button type="submit" class="btn"><i data-ic="send"></i>Send report</button>
+        </form>
+        <ul id="reports" class="feed"></ul>
+      </section>
+    </div>
   </main>
 
   <footer>
-    Barf-o-Meter combines weather forecasts with physical rules and official advisories. It gives risk levels, not guarantees,
-    and does <strong>not</strong> predict avalanches. Always follow official instructions.
-    <span id="route-note"></span>
+    <div>
+      <p><strong>Risk levels, not guarantees.</strong> Barf-o-Meter applies physical rules to professional weather forecasts and reads road news and official notices.
+        It does <strong>not</strong> predict avalanches. Always follow the police, district administration and Border Roads Organisation.</p>
+      <p class="fine" id="route-note"></p>
+    </div>
+    <div class="credits">
+      <span>Weather: Open-Meteo</span><span>Maps: OpenStreetMap, OpenTopoMap, Esri</span><span>Road news: Google News</span><span>Emergency: 112</span>
+    </div>
   </footer>
+
+  <div class="toast" id="toast" role="status" hidden></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="config.js"></script>

@@ -57,6 +57,9 @@ def _request(url, points, variables, extra):
         "timezone": TIMEZONE,
         **extra,
     }
+    if all(p.get("elev") is not None for p in points):
+        # Forecast for the road's own height, not the model's terrain at that spot.
+        params["elevation"] = ",".join(str(round(p["elev"])) for p in points)
     data = _get(url, params)
     return data if isinstance(data, list) else [data]
 

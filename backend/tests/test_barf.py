@@ -9,10 +9,12 @@ os.environ.pop("TABLE_NAME", None)
 os.environ.pop("BEDROCK_MODEL_ID", None)
 
 from barf import hazards as hz  # noqa: E402
-from barf.advisories import parse_advisory  # noqa: E402
+from barf import vehicles  # noqa: E402
+from barf.advisories import parse_advisory, ranges_on_trip  # noqa: E402
 from barf.api import dispatch  # noqa: E402
-from barf.assess import etas  # noqa: E402
-from barf.route import Stretch, build_stretches, load_route  # noqa: E402
+from barf.assess import assess_trip, etas  # noqa: E402
+from barf.news import read_headline  # noqa: E402
+from barf.route import NoRoute, Stretch, all_corridors, build_stretches, load_route, plan_trip  # noqa: E402
 
 
 def stretch(**kw):
@@ -38,10 +40,60 @@ class RouteTests(unittest.TestCase):
         for a, b in zip(st, st[1:]):
             self.assertAlmostEqual(a.km_end, b.km_start)
 
+    def test_stretches_follow_the_road(self):
+        route = load_route()
+        road = {(p[0], p[1]) for p in route["path"]}
+        for s in build_stretches(route):
+            if s.tunnel:
+                continue
+            inner = s.coords[1:-1]
+            # Every point drawn between a stretch's two ends is a real road point.
+            self.assertTrue(inner, s.name)
+            self.assertTrue(all(tuple(c) in road for c in inner), s.name)
+
+    def test_stretch_elevations_are_on_the_road_not_the_ridges(self):
+        # Manali-Keylong stays between ~1,850 m (Manali) and ~3,250 m (Lahaul valley); the tunnel
+        # avoids the pass. Straight lines across the mountains used to give 4,000 m+ stretches.
+        for s in build_stretches(load_route()):
+            self.assertTrue(1800 < s.elev < 3300, f"{s.name}: {s.elev} m")
+
     def test_arrival_times_always_increase(self):
         st = build_stretches(load_route())
-        times = etas(st, datetime(2026, 12, 20, 7), "2wd")
+        times = etas(st, datetime(2026, 12, 20, 7), vehicles.get("2wd"))
         self.assertEqual(times, sorted(times))
+
+
+class TripTests(unittest.TestCase):
+    def test_reverse_trip_is_the_same_road_backwards(self):
+        fwd, back = build_stretches(plan_trip("Manali", "Keylong")), build_stretches(plan_trip("Keylong", "Manali"))
+        self.assertAlmostEqual(fwd[-1].km_end, back[-1].km_end, places=1)
+        self.assertEqual(back[0].from_place, "Keylong")
+        self.assertEqual([s.tunnel for s in fwd], [s.tunnel for s in reversed(back)])
+
+    def test_trip_can_join_two_roads(self):
+        trip = plan_trip("Kullu", "Sissu")
+        self.assertEqual(trip["corridors"], ["bhuntar-manali", "manali-keylong"])
+        st = build_stretches(trip)
+        for a, b in zip(st, st[1:]):
+            self.assertAlmostEqual(a.km_end, b.km_start)
+        self.assertTrue(any(s.tunnel and s.name == "Atal Tunnel" for s in st))
+
+    def test_unconnected_places_have_no_route(self):
+        with self.assertRaises(NoRoute):
+            plan_trip("Shimla", "Gulmarg")
+
+    def test_every_road_has_real_shape_and_tunnels_found(self):
+        tunnels = {t["name"] for c in all_corridors() for t in c["tunnels"]}
+        self.assertTrue({"Atal Tunnel", "Chenani–Nashri Tunnel", "Navyug Tunnel", "Z-Morh Tunnel"} <= tunnels)
+        for c in all_corridors():
+            self.assertGreater(len(c["path"]), 100, c["id"])
+
+    def test_advisory_lands_on_the_right_part_of_a_reversed_trip(self):
+        adv = parse_advisory("Manali-Leh highway closed beyond Solang Nala")
+        back = plan_trip("Keylong", "Manali")
+        [(a, b)] = ranges_on_trip(adv, back)
+        self.assertAlmostEqual(a, 0, places=1)          # from Keylong...
+        self.assertAlmostEqual(b, 69.83 - 13.25, places=1)   # ...back to Solang Nala
 
 
 class HazardTests(unittest.TestCase):
@@ -82,13 +134,81 @@ class HazardTests(unittest.TestCase):
 
 class AdvisoryTests(unittest.TestCase):
     def test_highway_name_is_not_treated_as_the_closed_place(self):
-        adv = parse_advisory(load_route(), "Manali-Leh highway closed beyond Solang Nala")
-        self.assertEqual((adv["status"], adv["from_km"], adv["to_km"]), ("closed", 14, 74))
+        adv = parse_advisory("Manali-Leh highway closed beyond Solang Nala")
+        [span] = adv["spans"]
+        self.assertEqual((adv["status"], span["corridor"], span["from_km"], span["to_km"]),
+                         ("closed", "manali-keylong", 13.25, 69.83))
 
     def test_four_by_four_only(self):
-        adv = parse_advisory(load_route(), "Only 4x4 vehicles allowed through Atal Tunnel")
+        adv = parse_advisory("Only 4x4 vehicles allowed through Atal Tunnel")
         self.assertEqual(adv["status"], "4x4_only")
-        self.assertEqual((adv["from_km"], adv["to_km"]), (25, 34))
+        self.assertEqual((adv["spans"][0]["from_km"], adv["spans"][0]["to_km"]), (24.19, 32.8))
+
+    def test_road_section_and_time_words(self):
+        adv = parse_advisory("Tangmarg-Gulmarg road closed due to snow")
+        self.assertEqual((adv["spans"][0]["from_km"], adv["spans"][0]["to_km"]), (40.5, 52.06))
+        adv = parse_advisory("Jammu-Srinagar highway closed after snowfall in Banihal")
+        span = adv["spans"][0]
+        self.assertLess(span["to_km"] - span["from_km"], 5)   # "after snowfall" is not "beyond Banihal"
+
+
+class NewsTests(unittest.TestCase):
+    def read(self, title):
+        return read_headline(title, all_corridors())
+
+    def test_headlines_are_read_and_placed(self):
+        self.assertEqual(self.read("Snow shuts Atal Tunnel road")["status"], "closed")
+        self.assertEqual(self.read("Traffic Advisory: NH-44 Open From Both Sides, Three Other Routes Remain Shut")["status"], "open")
+        self.assertEqual(self.read("Atal Tunnel reopened after being closed for 3 days")["status"], "open")
+
+    def test_state_wide_counts_and_other_roads_are_ignored(self):
+        self.assertIsNone(self.read("Keylong shivers at minus 15.1 degrees, 150 roads closed in Himachal Pradesh"))
+        self.assertIsNone(self.read("Landslide blocks Lahaul-Pangi link; Keylong freezes at -9.2C"))
+        self.assertIsNone(self.read("Snow Blankets Atal Tunnel"))
+        police = self.read("Jammu Kashmir Police Issue Winter Travel Advisory For Tourists Visiting Gulmarg")
+        self.assertEqual(police["places"], ["Gulmarg"])      # the UT's name is not the town of Jammu
+        self.assertEqual(police["topic"], "Travel advisory")
+
+    def test_newest_news_wins_on_a_stretch(self):
+        trip = load_route()
+        st = [s for s in build_stretches(trip) if s.from_place == "Atal Tunnel"][:1]
+        wx = [series(temperature_2m=[5] * 50, snowfall=[0] * 50)]
+        old = {"source": "news", "status": "closed", "published": "2026-12-20T06:00", "title": "closed", "id": "a"}
+        new = {"source": "news", "status": "open", "published": "2026-12-20T09:00", "title": "reopened", "id": "b"}
+        span = [(0, 70)]
+        res = assess_trip(trip, st, wx, datetime(2026, 12, 20, 10), vehicles.get("hatchback"),
+                          [(old, span), (new, span)])
+        news = [h for h in res[0]["hazards"] if h["type"] == "news"]
+        self.assertEqual([h["data"]["status"] for h in news], ["open"])
+
+
+class VehicleTests(unittest.TestCase):
+    def test_four_by_four_only_order_depends_on_vehicle(self):
+        from barf.advisories import advisory_hazard
+        adv = {"status": "4x4_only", "text": "Only 4x4 allowed"}
+        self.assertEqual(advisory_hazard(adv, vehicles.get("hatchback"))["level"], "red")
+        self.assertEqual(advisory_hazard(adv, vehicles.get("4x4"))["level"], "yellow")
+        self.assertEqual(advisory_hazard(adv, vehicles.get("4x4_chains"))["level"], "green")
+
+    def test_ice_is_always_dangerous_on_two_wheels(self):
+        temps = [2] * 25 + [-0.5] * 25
+        s = series(temperature_2m=temps, dew_point_2m=[-1] * 50, snowfall=[0] * 50, rain=[0] * 50, precipitation=[0] * 50)
+        car = [h for h in hz.assess_stretch(stretch(), s, 30, "hatchback") if h["type"] == "black_ice"][0]
+        bike = [h for h in hz.assess_stretch(stretch(), s, 30, "bike") if h["type"] == "black_ice"][0]
+        self.assertEqual((car["level"], bike["level"]), ("yellow", "red"))
+
+    def test_tall_vehicles_feel_crosswinds_first(self):
+        s = series(temperature_2m=[5] * 50, snowfall=[0] * 50, wind_gusts_10m=[60] * 50)
+        self.assertFalse([h for h in hz.assess_stretch(stretch(), s, 30, "hatchback") if h["type"] == "wind"])
+        self.assertTrue([h for h in hz.assess_stretch(stretch(), s, 30, "tempo") if h["type"] == "wind"])
+
+    def test_better_vehicles_can_leave_sooner_in_the_sample_storm(self):
+        best = {}
+        for v in ("bike", "hatchback", "4x4_chains"):
+            _, r = dispatch("POST", "/assess", {"departure": "2026-12-20T07:00", "vehicle": v, "data": "sample"})
+            best[v] = r["best_departure"]
+        self.assertLess(best["4x4_chains"], best["hatchback"])
+        self.assertLess(best["hatchback"], best["bike"])
 
 
 class ApiTests(unittest.TestCase):
@@ -98,9 +218,19 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(early["best_departure"], "2026-12-20T13:00")
         _, later = dispatch("POST", "/api/assess", {"departure": "2026-12-20T13:00", "vehicle": "2wd", "data": "sample"})
         self.assertEqual(later["status"], "go")
+        self.assertEqual(len(early["departure_options"]), 25)
+        self.assertTrue(early["issues"])
+        self.assertEqual(early["issues"][0]["level"], "red")
+
+    def test_issue_cards_join_up_across_the_tunnel(self):
+        _, r = dispatch("POST", "/assess", {"departure": "2026-12-20T07:00", "vehicle": "hatchback", "data": "sample"})
+        snow = [i for i in r["issues"] if i["type"] == "snow"]
+        self.assertEqual(len(snow), 1)
+        self.assertEqual((snow[0]["from"], snow[0]["to"]), ("Manali", "Keylong"))
 
     def test_bad_input_is_rejected(self):
-        self.assertEqual(dispatch("POST", "/assess", {"vehicle": "bike"})[0], 400)
+        self.assertEqual(dispatch("POST", "/assess", {"vehicle": "spaceship", "data": "sample"})[0], 400)
+        self.assertEqual(dispatch("GET", "/trip", {}, {"from": "Manali", "to": "Gulmarg"})[0], 400)
         self.assertEqual(dispatch("POST", "/reports", {"place": "Paris", "kind": "snow"})[0], 400)
         self.assertEqual(dispatch("GET", "/nope", {})[0], 404)
 

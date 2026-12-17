@@ -13,7 +13,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 
-from barf.api import dispatch  # noqa: E402
+from barf.api import dispatch, parse_query  # noqa: E402
 
 FRONTEND = os.path.join(ROOT, "frontend")
 
@@ -30,7 +30,8 @@ class Handler(SimpleHTTPRequestHandler):
         except json.JSONDecodeError:
             status, payload = 400, {"error": "Body must be JSON"}
         else:
-            status, payload = dispatch(method, self.path.split("?")[0], body)
+            path, _, qs = self.path.partition("?")
+            status, payload = dispatch(method, path, body, parse_query(qs))
         data = b"" if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("content-type", "application/json")

@@ -25,7 +25,8 @@ That matters most for people who **have to** travel: a Lahaul resident taking a 
 
 ## What Barf-o-Meter does
 
-1. **Enter your trip:** route, departure time, vehicle (2WD or 4×4).
+1. **Enter your trip:** from and to (39 towns on 6 mountain roads in Himachal and J&K), departure time, and one of 8 vehicle types.
+   Trips can run in either direction and join roads, e.g. Kullu → Sissu or Jammu → Gulmarg.
 2. **It splits the route into ~3 km stretches** and works out *when you'll reach each one*.
 3. **For each stretch, at that hour**, it checks:
    - ❄️ **Fresh snow on the road:** forecast snowfall plus freezing level vs road altitude, with thresholds that depend on your vehicle
@@ -33,9 +34,24 @@ That matters most for people who **have to** travel: a Lahaul resident taking a 
    - 🌫️ **Visibility and whiteout:** low visibility, snow with strong gusts
    - 🏔️ **Avalanche-favourable conditions:** heavy fresh snow or rain on snow, *only on avalanche-prone stretches*
    - 🥶 **Severe cold:** wind chill, in case you get stuck
+   - 💨 **Strong crosswinds:** for tall vans, buses, trucks and two-wheelers
    - 📢 **Official advisories:** closures and "4×4 only" orders, which **override the forecast**
+   - 📰 **Road news, automatically:** recent headlines about each road are read and placed on the route (closed / 4×4 only / reopened / caution); the newest wins and they expire after 24 hours
    - 🚗 **Traveller reports:** fade with age (half-life 3 hours)
-4. **One clear verdict:** 🟢 *Go* · ⏳ *Don't leave at 07:00, leave at 13:00* · ⛔ *Don't go*. It searches the next 24 hours for the earliest safe departure.
+4. **One clear verdict:** 🟢 *Go* · ⏳ *Don't leave at 07:00, leave at 13:00* · ⛔ *Don't go*. It searches the next 24 hours for the earliest safe departure,
+   and shows every departure hour as a colour strip, a few plain-language warning cards (what, where, when you're there, what to do), and a packing list.
+
+### Vehicle types
+The same road means different risks for different vehicles. Each type has its own fresh-snow and crosswind limits, mountain speed (which changes *when* you reach each stretch), and rules:
+
+| Vehicle | Main differences |
+|---|---|
+| 🏍️ Motorbike / scooter | Any snow or ice is dangerous; cold is felt at riding speed; crosswinds |
+| 🚗 Hatchback · 🚘 Sedan | Low clearance, 2WD: low fresh-snow limits; stopped by "4×4 only" orders |
+| 🚙 SUV (2WD) | More clearance, still 2WD on ice and still stopped by "4×4 only" orders |
+| 🛻 4×4 / AWD | Higher snow limits, allowed through "4×4 only" (police may still ask for chains); brakes no better on ice |
+| ⛓️ 4×4 with chains | Highest limits; chains ease black ice |
+| 🚐 Tempo Traveller · 🚌 Bus / truck | Tall: crosswinds; heavy vehicles: ice always dangerous on gradients |
 
 ### The hard part
 Deciding **which warnings actually apply to your route and time**, when:
@@ -43,7 +59,7 @@ Deciding **which warnings actually apply to your route and time**, when:
 - updates lag by hours and traveller reports contradict each other,
 - and the answer depends on your vehicle.
 
-Our approach: advisories are converted to km ranges on the route (Amazon Bedrock, with a keyword fallback), official information always wins, traveller reports lose weight over time, and every hazard says *why* it was raised.
+Our approach: advisories and news headlines are converted to km ranges on every road they mention (Amazon Bedrock, with a keyword fallback), so they land in the right place on any trip in either direction. Official notices always win, news is newest-wins and expires after a day, traveller reports lose weight over time, and every hazard says *why* it was raised.
 
 ### What we never claim
 - ❌ "Predicts avalanches" → ✅ flags **avalanche-favourable conditions** and tells you to follow official warnings.
@@ -69,7 +85,7 @@ flowchart LR
 | **Amazon Bedrock** | Turns free-text advisories into structured closures on the route |
 | **Amplify Hosting** | Hosts the web app |
 
-Planned: **EventBridge** (scheduled re-checks of saved trips) and **SNS** (alerts when your route turns red), plus **Location Service** for real road geometry.
+Planned: **EventBridge** (scheduled re-checks of saved trips) and **SNS** (alerts when your route turns red), plus **Location Service** for routes beyond the built-in one.
 
 ## Weather data modes
 
@@ -79,7 +95,7 @@ Planned: **EventBridge** (scheduled re-checks of saved trips) and **SNS** (alert
 | **Replay a past day** | Open-Meteo historical archive | Backtesting: replay a day when roads really closed |
 | **Sample storm** | A **synthetic** storm built into the code, clearly labelled in the UI | Offline demos and tests |
 
-All weather for the whole route is fetched in **one request** to keep within Open-Meteo's free daily limits.
+All weather for the whole route is fetched in **one request** to keep within Open-Meteo's free daily limits. Each stretch sends its **road elevation**, so the forecast is for the road, not for the model's average terrain around it.
 
 ## Run it on your laptop (no AWS account needed)
 
@@ -89,7 +105,7 @@ Requires Python 3.10+.
 python scripts/dev_server.py
 ```
 
-Open http://localhost:8000. Choose **Sample storm** to try it offline, or **Live forecast** for real data.
+Open http://localhost:8000. Choose **Sample storm** to try it offline, or **Live forecast** for real data and live road news.
 
 Run the tests:
 
@@ -117,26 +133,30 @@ sam deploy --guided
 
 ```
 backend/barf/
-  route.py        route → ~3 km stretches
+  route.py        roads, trips between any two towns (joining roads), ~3 km stretches
+  vehicles.py     vehicle types: snow / wind limits, speed, ice handling, tips
+  news.py         automatic road status from news headlines (Google News RSS)
   weather.py      Open-Meteo forecast / archive, one batched request
   samples.py      synthetic storm for offline demos
   hazards.py      the hazard rules and thresholds
   advisories.py   advisory parsing (Bedrock + keyword fallback), report fading
-  assess.py       arrival times, ratings, best-departure search
+  assess.py       arrival times, ratings, best-departure search, warning cards, packing list
   api.py          HTTP API (Lambda handler)
   store.py        DynamoDB on AWS, JSON file locally
-  routes/         route data (Manali → Keylong demo)
+  routes/         6 roads with real shape, elevations and tunnels (built by scripts/build_route.py)
 backend/tests/    unit tests
 frontend/         web app (Leaflet map)
 scripts/dev_server.py   local server
+scripts/build_route.py  rebuilds a route's road shape (OSRM) and elevations (Open-Meteo)
 template.yaml     AWS SAM template
 ```
 
 ## Known limitations (honest list)
-- **Demo route data is approximate.** Waypoint coordinates and distances for Manali → Keylong are rough, and the map draws straight lines between them. The `shaded` and `avalanche_prone` flags are **demo assumptions**, not official data.
+- **The road shape is real, the hazard flags are not (yet).** All 6 roads follow OpenStreetMap, with road km and elevations from a 90 m terrain model and tunnels found automatically. Some towns that the highway bypasses (Chenani, Ramban, Anantnag) are placed at the nearest point on the highway. The `shaded` and `avalanche_prone` flags are **demo assumptions**, not official data.
+- **Road news is read from headlines, not official feeds.** It can miss a closure or misread a headline, so every item links to its article and expires after 24 hours. Google News may rate-limit busy servers; the app then keeps the last headlines it had.
 - **Thresholds are starting points**, to be tuned by backtesting real storm days, not a validated safety standard.
 - **Mountain forecasts are coarse.** Model grids are kilometres wide, so valleys can differ.
-- **No official road-closure API exists**, so advisories are pasted in.
+- **No official road-closure API exists**, so official notices are pasted in by hand; news headlines fill the gap automatically.
 - Times are treated as **Indian Standard Time**.
 
 ## Build plan
@@ -146,7 +166,9 @@ template.yaml     AWS SAM template
 - [x] Advisory inbox (Bedrock + keyword fallback), traveller reports with fading
 - [x] Web app with map, verdict card and stretch-by-stretch list
 - [x] SAM template (Lambda, HTTP API, DynamoDB, Bedrock permission)
-- [ ] Real road geometry and distances
+- [x] Real road geometry, distances and road elevations
+- [x] 6 roads, any from → to trip, 8 vehicle types
+- [x] Automatic road status from news headlines
 - [ ] Backtest on a real past storm day
 - [ ] Hindi verdicts via Bedrock
 - [ ] Saved trips with EventBridge re-checks and SNS alerts
