@@ -1,8 +1,13 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Barf-o-Meter - snow-aware route hazard alerts for Himalayan roads
+Description: Barf-o-Meter - watches your Himalayan road trip and alerts you when the plan needs to change
 
 Parameters:
+  TelegramBotToken:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Bot token from @BotFather, so alerts reach travellers on Telegram. Leave empty to turn Telegram off.
   BedrockModelId:
     Type: String
     Default: ""
@@ -19,7 +24,7 @@ Globals:
     CorsConfiguration:            # the Amplify-hosted page calls this API from another domain
       AllowOrigins: ["*"]
       AllowMethods: [GET, POST, DELETE, OPTIONS]
-      AllowHeaders: [content-type]
+      AllowHeaders: [content-type, x-watcher]
 
 Resources:
   BarfTable:
@@ -46,6 +51,7 @@ Resources:
         Variables:
           TABLE_NAME: !Ref BarfTable
           BEDROCK_MODEL_ID: !Ref BedrockModelId
+          TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref BarfTable
@@ -87,6 +93,58 @@ Resources:
         AddReport:
           Type: HttpApi
           Properties: { Path: /reports, Method: POST }
+        ListWatches:
+          Type: HttpApi
+          Properties: { Path: /watches, Method: GET }
+        AddWatch:
+          Type: HttpApi
+          Properties: { Path: /watches, Method: POST }
+        CheckWatch:
+          Type: HttpApi
+          Properties: { Path: "/watches/{id}/check", Method: POST }
+        MoveWatch:
+          Type: HttpApi
+          Properties: { Path: "/watches/{id}/move", Method: POST }
+        DeleteWatch:
+          Type: HttpApi
+          Properties: { Path: "/watches/{id}", Method: DELETE }
+        Demo:
+          Type: HttpApi
+          Properties: { Path: /demo, Method: GET }
+        TelegramStatus:
+          Type: HttpApi
+          Properties: { Path: /telegram, Method: GET }
+        TelegramUnlink:
+          Type: HttpApi
+          Properties: { Path: /telegram, Method: DELETE }
+        TelegramLink:
+          Type: HttpApi
+          Properties: { Path: /telegram/link, Method: POST }
+        TelegramTest:
+          Type: HttpApi
+          Properties: { Path: /telegram/test, Method: POST }
+        TelegramDemo:
+          Type: HttpApi
+          Properties: { Path: /telegram/demo, Method: POST }
+
+  WatchFunction:                  # checks every watched trip whose turn it is
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: barf.api.scheduled_handler
+      Timeout: 240                # shorter than the timer, so two runs never overlap
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref BarfTable
+          TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BarfTable
+      Events:
+        Every5Minutes:            # each trip is due every 30 minutes, or at once after a new official notice
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
 
 Outputs:
   ApiUrl:

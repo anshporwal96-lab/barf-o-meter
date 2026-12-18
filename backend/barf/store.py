@@ -1,4 +1,4 @@
-"""Where advisories and reports are saved.
+"""Where watched trips, advisories and reports are saved.
 
 On AWS (TABLE_NAME set): a DynamoDB table with partition key `pk` and sort key `sk`.
 Locally: a JSON file, so the app runs without any AWS account.
@@ -20,15 +20,35 @@ class JsonFileStore:
         with open(self.path, encoding="utf-8") as f:
             return json.load(f)
 
+    def _save(self, data):
+        """Write to a temporary file first, so a crash halfway can't lose saved trips."""
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, self.path)
+
     def add(self, kind, item):
         with self.lock:
             data = self._load()
             item = {**item, "id": item.get("id") or uuid.uuid4().hex[:12]}
             data.setdefault(kind, []).append(item)
-            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-            with open(self.path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
+            self._save(data)
             return item
+
+    def get(self, kind, item_id):
+        return next((i for i in self.list(kind) if i.get("id") == item_id), None)
+
+    def update(self, kind, item):
+        """Save changes to an item that still exists. Returns False if it was deleted meanwhile."""
+        with self.lock:
+            data = self._load()
+            for n, old in enumerate(data.get(kind, [])):
+                if old.get("id") == item["id"]:
+                    data[kind][n] = item
+                    self._save(data)
+                    return True
+            return False
 
     def list(self, kind):
         with self.lock:
@@ -38,8 +58,7 @@ class JsonFileStore:
         with self.lock:
             data = self._load()
             data[kind] = [i for i in data.get(kind, []) if i.get("id") != item_id]
-            with open(self.path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
+            self._save(data)
 
 
 class DynamoStore:
@@ -53,6 +72,20 @@ class DynamoStore:
         item = {**item, "id": item.get("id") or uuid.uuid4().hex[:12]}
         self.table.put_item(Item={"pk": kind, "sk": item["id"], "data": json.dumps(item, ensure_ascii=False)})
         return item
+
+    def get(self, kind, item_id):
+        found = self.table.get_item(Key={"pk": kind, "sk": item_id}).get("Item")
+        return json.loads(found["data"]) if found else None
+
+    def update(self, kind, item):
+        """Save changes to an item that still exists. Returns False if it was deleted meanwhile."""
+        from boto3.dynamodb.conditions import Attr
+        try:
+            self.table.put_item(Item={"pk": kind, "sk": item["id"], "data": json.dumps(item, ensure_ascii=False)},
+                                ConditionExpression=Attr("pk").exists())
+            return True
+        except self.table.meta.client.exceptions.ConditionalCheckFailedException:
+            return False
 
     def list(self, kind):
         from boto3.dynamodb.conditions import Key

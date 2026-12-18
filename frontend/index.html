@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Barf-o-Meter · Know the snow before you go</title>
-  <meta name="description" content="Stretch-by-stretch snow, ice and closure alerts for Himalayan road trips, for your vehicle, at the hour you'll be there.">
+  <title>Barf-o-Meter · Save your trip once, we'll watch the road</title>
+  <meta name="description" content="Save your Himalayan road trip once. We keep checking snow, ice and closures on your road, and alert you only when your plan needs to change.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%230c2a4a'/%3E%3Cstop offset='1' stop-color='%231d6fd8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cg stroke='white' stroke-width='4' stroke-linecap='round' fill='none'%3E%3Cpath d='M32 12v40M14.7 22l34.6 20M14.7 42l34.6-20'/%3E%3Cpath d='M26 15l6 5 6-5M26 49l6-5 6 5' stroke-width='3'/%3E%3C/g%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -27,18 +27,18 @@
         </span>
         <span>
           <span class="brand-name">Barf-o-Meter</span>
-          <span class="brand-tag">Know the snow before you go</span>
+          <span class="brand-tag">We watch the road for you</span>
         </span>
       </a>
       <div class="top-chips">
-        <span class="chip"><span class="pulse"></span>Live forecast &amp; road news</span>
+        <span class="chip"><span class="pulse"></span><span id="every-chip">Checking every 30 min</span></span>
         <span class="chip" id="road-count"><i data-ic="route"></i>Mountain roads</span>
-        <span class="chip"><i data-ic="car"></i>8 vehicle types</span>
+        <button class="chip chip-btn" id="notify-btn" type="button"><i data-ic="bell"></i><span>Turn on notifications</span></button>
       </div>
     </div>
     <div class="hero-inner">
-      <h1 class="hero-title">Is the road safe <span>when you'll be on it?</span></h1>
-      <p class="hero-copy">Snow, black ice, whiteouts and closures, checked stretch by stretch for your vehicle, at the hour you reach each one.</p>
+      <h1 class="hero-title">Save your trip once. <span>We'll watch the road.</span></h1>
+      <p class="hero-copy">We keep checking snow, ice and closures on your exact road, at the hour you'll be there. You only hear from us when your plan needs to change.</p>
     </div>
     <svg class="ridges" viewBox="0 0 1440 220" preserveAspectRatio="none" aria-hidden="true">
       <defs>
@@ -54,9 +54,23 @@
   </header>
 
   <main class="wrap">
-    <!-- ============ PLANNER ============ -->
+    <!-- ============ WATCHED TRIPS ============ -->
+    <section class="card my-trips" id="my-trips" aria-labelledby="my-title" hidden>
+      <div class="card-head">
+        <h2 id="my-title"><i data-ic="bell"></i>Trips we're watching</h2>
+        <span class="count" id="trips-meta"></span>
+      </div>
+      <div class="watch-down" id="watch-down" role="alert" hidden></div>
+      <div class="tg-box" id="tg-box" hidden></div>
+      <div id="trip-cards" class="trip-cards" aria-live="polite"></div>
+    </section>
+
+    <!-- ============ SAVE A TRIP ============ -->
     <section class="card planner" aria-labelledby="plan-title">
-      <h2 id="plan-title" class="sr-only">Plan your trip</h2>
+      <div class="block-head plan-head">
+        <h2 id="plan-title">Which trip should we watch?</h2>
+        <span class="block-note">Any two towns on 6 mountain roads, up to 5 days ahead.</span>
+      </div>
       <div class="trip-bar">
         <label class="field f-from">
           <span class="field-label"><i data-ic="pin"></i>From</span>
@@ -71,20 +85,10 @@
           <span class="field-label"><i data-ic="clock"></i>Leaving at</span>
           <input type="datetime-local" id="departure" required>
         </label>
-        <div class="field f-data">
-          <span class="field-label"><i data-ic="cloud"></i>Weather data</span>
-          <div class="seg" id="data-mode" role="radiogroup" aria-label="Weather data">
-            <button type="button" data-mode="forecast" aria-pressed="true">Forecast</button>
-            <button type="button" data-mode="replay" aria-pressed="false">Past day</button>
-            <button type="button" data-mode="sample" aria-pressed="false">Demo storm</button>
-          </div>
-        </div>
       </div>
 
       <div class="trip-sub">
         <div class="trip-facts" id="trip-line"><span class="fact">Loading roads…</span></div>
-        <label class="replay" id="replay-wrap" hidden><span>Day to replay</span><input type="date" id="replay-date"></label>
-        <p class="mode-hint" id="mode-hint"></p>
       </div>
 
       <div class="vehicle-block">
@@ -97,12 +101,50 @@
 
       <div class="planner-foot">
         <div class="vehicle-tips" id="vehicle-tips"></div>
-        <button class="cta" id="check-btn" type="button">
-          <span class="cta-text">Check my route <i data-ic="arrow"></i></span>
-          <span class="cta-sub" id="cta-sub"></span>
+        <button class="cta" id="watch-btn" type="button">
+          <span class="cta-text"><i data-ic="bell"></i>Watch this trip</span>
+          <span class="cta-sub">Messages only if your plan should change</span>
         </button>
       </div>
       <div id="error" class="error" role="alert" hidden></div>
+
+      <div class="once">
+        <span class="once-title">Not ready to save it?</span>
+        <div class="seg" id="data-mode" role="radiogroup" aria-label="Weather for a one-off check">
+          <button type="button" data-mode="forecast" aria-pressed="true">Live forecast</button>
+          <button type="button" data-mode="replay" aria-pressed="false">Past day</button>
+        </div>
+        <label class="replay" id="replay-wrap" hidden><span>Day</span><input type="date" id="replay-date"></label>
+        <button class="ghost" id="check-btn" type="button"><span class="check-text">Check it once</span></button>
+        <p class="mode-hint" id="mode-hint"></p>
+      </div>
+    </section>
+
+    <!-- ============ STORM DEMO ============ -->
+    <section class="demo" id="demo" aria-labelledby="demo-title">
+      <div class="demo-main">
+        <div class="demo-kicker"><i data-ic="blizzard"></i>Storm demo · made-up weather, real alert logic</div>
+        <h2 id="demo-title">See a storm night in under a minute</h2>
+        <p class="demo-intro">You save Manali → Keylong for 10:00 tomorrow and go to bed. This is what happens while you sleep.</p>
+        <div class="demo-panel">
+          <div class="demo-top">
+            <div class="demo-clock"><b id="demo-time">18:00</b><span id="demo-day">The evening before</span></div>
+            <div class="demo-answer" id="demo-answer"></div>
+          </div>
+          <div class="demo-progress" aria-hidden="true"><i id="demo-bar"></i></div>
+          <div class="strip-row"><span>Manali</span><div class="road-strip" id="demo-strip"></div><span>Keylong</span></div>
+          <ul class="demo-events" id="demo-events"></ul>
+        </div>
+        <div class="demo-actions">
+          <button class="verdict-action" id="demo-play" type="button"><i data-ic="play"></i><span>Play the storm</span></button>
+          <span class="demo-count" id="demo-count"></span>
+          <label class="demo-tg" id="demo-tg-wrap" hidden><input type="checkbox" id="demo-tg"> Send these to my Telegram too</label>
+        </div>
+      </div>
+      <div class="phone" aria-label="Messages on your phone">
+        <div class="phone-bar"><span id="phone-time">18:00</span><i data-ic="bell"></i></div>
+        <div class="phone-alerts" id="phone-alerts" aria-live="polite"></div>
+      </div>
     </section>
 
     <!-- ============ VERDICT ============ -->
@@ -130,14 +172,11 @@
         <section class="card empty" id="empty-state">
           <h3>How it works</h3>
           <ol class="how">
-            <li><span class="how-icon"><i data-ic="route"></i></span><div><b>Pick your trip</b><span>Any two towns on 6 mountain roads, in either direction.</span></div></li>
-            <li><span class="how-icon"><i data-ic="car"></i></span><div><b>Pick your vehicle</b><span>A scooter and a 4×4 with chains face very different roads.</span></div></li>
-            <li><span class="how-icon"><i data-ic="checkCircle"></i></span><div><b>Get a clear answer</b><span>Go, wait, or don't go, with the best time to leave and what to watch for.</span></div></li>
+            <li><span class="how-icon"><i data-ic="route"></i></span><div><b>Save your trip</b><span>Where, when and what you're driving. Once.</span></div></li>
+            <li><span class="how-icon"><i data-ic="eye"></i></span><div><b>We keep checking</b><span>Every 30 minutes: forecast, road news, official notices and traveller reports, for each ~3 km of your road.</span></div></li>
+            <li><span class="how-icon"><i data-ic="bell"></i></span><div><b>You hear from us if the plan should change</b><span>A closure, a better time to leave, or the all-clear. Plus one final check before you set off.</span></div></li>
           </ol>
-          <div class="empty-foot">
-            <span>No snow in the forecast today? See what a storm day looks like.</span>
-            <button class="ghost" id="demo-btn" type="button"><i data-ic="blizzard"></i>Try the demo storm</button>
-          </div>
+          <p class="hint how-foot">Bad news is sent straight away. Good news is sent once it has held for an hour. If we can't check your road, we tell you that too.</p>
         </section>
 
         <div id="results" hidden>

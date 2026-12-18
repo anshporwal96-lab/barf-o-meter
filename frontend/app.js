@@ -4,10 +4,20 @@ const ROUTE_BLUE = "#1d6fd8";
 const LEVEL_TEXT = { green: "OK", yellow: "Caution", red: "Dangerous", closed: "Closed" };
 const STATUS_TEXT = { closed: "Closed", "4x4_only": "4×4 only", open: "Open", caution: "Caution" };
 const MODE_HINT = {
-  forecast: "Real forecast at the hour you reach each stretch, plus today's road news and traveller reports.",
-  replay: "Real weather from a past day, to see what the app would have said.",
-  sample: "A made-up storm for demos. Works offline; not real weather.",
+  forecast: "One answer for right now. We won't keep checking.",
+  replay: "Real weather from a past day, to see what we would have said.",
 };
+const STATE_UI = {
+  clear: ["checkCircle", "Your plan works"], move: ["hourglass", "Change your time"], stop: ["stop", "Not safe right now"],
+  on_road: ["route", "On the road"], done: ["flag", "Finished"],
+};
+const ALERT_IC = {
+  closure: "ban", unsafe: "alert", moved: "clock", no_window: "stop", leave_by: "timer", clear: "checkCircle",
+  window_open: "checkCircle", sooner: "clock", ahead: "alert", reminder: "bell", blind: "eyeOff", start: "eye", switched: "swap",
+};
+const QUIET = new Set(["start", "switched"]);   // you did these yourself, so they're logged but not announced
+const POLL_SECONDS = 20;
+const STALE_MINUTES = 90;
 
 // =============== icons ===============
 // Line icons on a 24×24 grid (several adapted from Lucide, ISC licence); vehicles are drawn side-on on a 32×20 grid.
@@ -62,6 +72,10 @@ const ICONS = {
   msg: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
   send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
   arrow: '<path d="M5 12h14m-7-7 7 7-7 7"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M9.9 4.2A9.1 9.1 0 0 1 12 4c6.5 0 10 8 10 8a13.2 13.2 0 0 1-1.7 2.7M6.6 6.6A13.5 13.5 0 0 0 2 12s3.5 8 10 8a9.7 9.7 0 0 0 5.4-1.6M2 2l20 20M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  play: '<path d="m7 4 13 8-13 8z"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
   star: '<path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
 };
@@ -111,12 +125,24 @@ const kmText = (a, b) => `km ${Math.round(a)}–${Math.round(b)}`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const localIso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-const state = { places: [], vehicles: [], vehicle: null, mode: "forecast", trip: null, result: null, reportKind: "snow", lines: {} };
+const state = { tg: { enabled: false }, tgLink: null, watches: [], places: [], vehicles: [], vehicle: null, mode: "forecast", trip: null, result: null, reportKind: "snow", lines: {} };
+
+// A random id kept in this browser, so you only see your own trips. It isn't linked to who you are.
+const WATCHER = (() => {
+  try {
+    let id = localStorage.getItem("barf.watcher");
+    if (!id) {
+      id = crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+      localStorage.setItem("barf.watcher", id);
+    }
+    return id;
+  } catch { return "this-browser"; }
+})();
 
 async function api(method, path, body) {
   const res = await fetch(API + path, {
     method,
-    headers: body ? { "content-type": "application/json" } : {},
+    headers: { "x-watcher": WATCHER, ...(body ? { "content-type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = res.status === 204 ? null : await res.json();
@@ -124,12 +150,12 @@ async function api(method, path, body) {
   return data;
 }
 
-function toast(msg, icon = "checkCircle") {
+function toast(msg, icon = "checkCircle", ms = 3400) {
   const t = $("toast");
   t.innerHTML = `${ic(icon)}<span>${esc(msg)}</span>`;
   t.hidden = false;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => (t.hidden = true), 3400);
+  toast._t = setTimeout(() => (t.hidden = true), ms);
 }
 
 function showError(msg) {
@@ -408,7 +434,6 @@ async function loadTrip() {
     $("trip-line").innerHTML = facts.map(([i, t, c]) => `<span class="fact ${c || ""}">${ic(i)}${esc(t)}</span>`).join("");
     $("trip-title").textContent = trip.name;
     $("route-note").textContent = `${trip.note} ${trip.source}`;
-    $("cta-sub").textContent = `${trip.stretches.length} stretches · ${trip.length_km.toFixed(0)} km`;
     showEmpty();
     drawRoute(trip.stretches);
     drawPlaces(trip);
@@ -462,25 +487,15 @@ function setMode(mode) {
   state.mode = mode;
   $("data-mode").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x.dataset.mode === mode));
   $("replay-wrap").hidden = mode !== "replay";
-  $("mode-hint").innerHTML = `${ic(mode === "sample" ? "alert" : "info")}<span>${esc(MODE_HINT[mode])}</span>`;
-  $("mode-hint").className = `mode-hint ${mode}`;
+  $("mode-hint").innerHTML = `${ic("info")}<span>${esc(MODE_HINT[mode])}</span>`;
 }
 $("data-mode").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
-
-$("demo-btn").addEventListener("click", () => {
-  setMode("sample");
-  const d = new Date();
-  d.setHours(7, 0, 0, 0);
-  $("departure").value = localIso(d);
-  check();
-});
 
 // =============== check ===============
 async function check() {
   const btn = $("check-btn");
-  const v = state.vehicles.find((x) => x.id === state.vehicle);
   btn.disabled = true;
-  btn.querySelector(".cta-text").innerHTML = `<span class="spinner"></span>Checking ${state.trip ? state.trip.stretches.length : ""} stretches…`;
+  btn.querySelector(".check-text").textContent = `Checking ${state.trip ? state.trip.stretches.length : ""} stretches…`;
   showError("");
   try {
     const body = {
@@ -490,12 +505,12 @@ async function check() {
     if (state.mode === "replay") body.replay_date = $("replay-date").value;
     const r = await api("POST", "/assess", body);
     state.result = r;
-    renderResult(r, v);
+    renderResult(r);
   } catch (err) {
     showError(err.message);
   } finally {
     btn.disabled = false;
-    btn.querySelector(".cta-text").innerHTML = `Check my route ${ic("arrow")}`;
+    btn.querySelector(".check-text").textContent = "Check it once";
   }
 }
 $("check-btn").addEventListener("click", check);
@@ -552,8 +567,14 @@ function renderVerdict(r) {
   $("verdict-kicker").textContent = kicker;
   $("verdict-headline").textContent = head;
   $("verdict-sub").textContent = sub;
+  const watched = state.watches.some((w) => w.stage === "active" && w.from === r.trip.from && w.to === r.trip.to &&
+    w.vehicle === v.id && w.departure === dep);
+  if (r.data_mode === "forecast" && !watched && new Date(dep) > new Date()) {
+    action += `<button type="button" class="verdict-action soft" data-watch="1">${ic("bell")}Watch this trip</button>`;
+  }
   $("verdict-actions").innerHTML = action;
-  $("verdict-actions").querySelector("button")?.addEventListener("click", (e) => leaveAt(e.currentTarget.dataset.time));
+  $("verdict-actions").querySelector("[data-time]")?.addEventListener("click", (e) => leaveAt(e.currentTarget.dataset.time));
+  $("verdict-actions").querySelector("[data-watch]")?.addEventListener("click", watchTrip);
 
   const st = r.stats;
   $("stats").innerHTML = [
@@ -754,6 +775,7 @@ async function loadAdvisories() {
     b.addEventListener("click", async () => {
       await api("DELETE", `/advisories/${b.dataset.id}`);
       loadAdvisories();
+      loadWatches();
       toast("Notice removed");
       if (state.result) check();
     })
@@ -767,6 +789,7 @@ $("advisory-form").addEventListener("submit", async (e) => {
     $("advisory-text").value = "";
     toast(a.warning || `Notice added: ${STATUS_TEXT[a.status] || a.status}${a.places.length ? ` · ${a.places.join(", ")}` : ""}`, a.warning ? "alert" : "checkCircle");
     loadAdvisories();
+    if (!a.warning) checkAllTrips();
     if (state.result) check();
   } catch (err) {
     toast(err.message, "alert");
@@ -799,6 +822,382 @@ $("report-form").addEventListener("submit", async (e) => {
     $("report-note").value = "";
     toast("Thanks! Your report is live for the next few hours.");
     loadReports();
+    checkAllTrips();
+  } catch (err) {
+    toast(err.message, "alert");
+  }
+});
+
+// =============== watched trips ===============
+const agoText = (iso) => {
+  const min = Math.round((Date.now() - new Date(iso)) / 6e4);
+  return min < 1 ? "just now" : min < 60 ? `${min} min ago` : `${Math.round(min / 60)} h ago`;
+};
+const seen = {
+  ids: (() => { try { return new Set(JSON.parse(localStorage.getItem("barf.seen") || "[]")); } catch { return new Set(); } })(),
+  add(id) {
+    this.ids.add(id);
+    try { localStorage.setItem("barf.seen", JSON.stringify([...this.ids].slice(-400))); } catch { /* private mode */ }
+  },
+};
+const freshAlerts = new Set();   // arrived during this visit: marked "New" on the card
+
+function roadStrip(ratings) {
+  return (ratings || []).map((r) => `<i class="${esc(r)}"></i>`).join("");
+}
+
+function alertRow(a) {
+  const link = a.link ? ` <a href="${esc(a.link)}" target="_blank" rel="noopener noreferrer">${esc(a.publisher || "Read the report")}${ic("ext")}</a>` : "";
+  return `<li class="alert ${esc(a.level)}">
+      <span class="alert-ic">${ic(ALERT_IC[a.kind] || "bell")}</span>
+      <div><div class="alert-top"><b>${esc(a.title)}</b>${freshAlerts.has(a.id) ? `<span class="new-tag">New</span>` : ""}<time>${esc(dayTime(a.at))}</time></div>
+        <p>${esc(a.body)}${link}</p></div></li>`;
+}
+
+function tripCard(w) {
+  const [icon, label] = STATE_UI[w.state] || STATE_UI.clear;
+  const active = w.stage === "active";
+  const stale = active && w.checked_at && Date.now() - new Date(w.checked_at) > STALE_MINUTES * 6e4;
+  const [first, rest] = [w.alerts.slice(0, 3), w.alerts.slice(3)];
+  let check = `${ic("eye")}Checked <span class="ago" data-at="${esc(w.checked_at)}">${esc(agoText(w.checked_at))}</span>`;
+  if (active) check += ` · next ${esc(hhmm(w.next_check_at))} · ${plural(w.checks, "check")} so far`;
+  return `<article class="trip-card ${esc(w.state)}" data-id="${esc(w.id)}">
+      <div class="trip-now">
+        <div class="trip-kicker">${ic(icon)}${esc(label)}</div>
+        <h3>${esc(w.headline)}</h3>
+        <p class="trip-detail">${esc(w.detail)}</p>
+        <div class="trip-what">${ic(w.vehicle)}<span><b>${esc(w.from)} → ${esc(w.to)}</b> · ${esc(dayTime(w.departure))} · ${esc(w.vehicle_label)} · ${Math.round(w.length_km)} km, ${esc(duration(w.drive_minutes))}</span></div>
+        <div class="road-strip" title="Your road, ~3 km at a time">${roadStrip(w.ratings)}</div>
+        ${w.improving ? `<p class="trip-note">${ic("clock")}Looking better. We'll confirm once it has held for an hour.</p>` : ""}
+        ${w.error ? `<p class="trip-note warn">${ic("eyeOff")}Last check failed, trying again at ${esc(hhmm(w.next_check_at))}. ${esc(w.error)}</p>`
+          : stale ? `<p class="trip-note warn">${ic("eyeOff")}Not checked for a while, so don't read silence as safe. Tap Check now.</p>` : ""}
+        <div class="trip-actions">
+          ${active && w.state === "move" && w.leave_at ? `<button type="button" class="trip-main" data-act="move" data-time="${esc(w.leave_at)}">Switch to ${esc(dayTime(w.leave_at))}</button>` : ""}
+          ${active ? `<button type="button" data-act="open">See the road</button><button type="button" data-act="check">Check now</button>` : ""}
+          <button type="button" data-act="remove">${active ? "Stop watching" : "Remove"}</button>
+        </div>
+      </div>
+      <div class="trip-log">
+        <div class="trip-log-head"><span>Messages</span><span class="checked">${check}</span></div>
+        <ul class="alerts">${first.map(alertRow).join("")}</ul>
+        ${rest.length ? `<details><summary>${plural(rest.length, "earlier message")}</summary><ul class="alerts">${rest.map(alertRow).join("")}</ul></details>` : ""}
+      </div></article>`;
+}
+
+function renderWatches() {
+  const list = state.watches, active = list.filter((w) => w.stage === "active").length;
+  $("my-trips").hidden = !list.length;
+  $("trips-meta").textContent = active ? `${plural(active, "trip")} · we stay quiet unless something changes` : "";
+  $("plan-title").textContent = list.length ? "Watch another trip" : "Which trip should we watch?";
+  const open = new Set([...$("trip-cards").querySelectorAll("details[open]")].map((d) => d.closest(".trip-card").dataset.id));
+  $("trip-cards").innerHTML = list.map(tripCard).join("");
+  $("trip-cards").querySelectorAll(".trip-card").forEach((card) => {
+    const w = list.find((x) => x.id === card.dataset.id);
+    if (open.has(w.id)) card.querySelector("details")?.setAttribute("open", "");
+    card.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => tripAction(w, b)));
+  });
+}
+
+async function tripAction(w, btn) {
+  const act = btn.dataset.act;
+  if (act === "open") return openTrip(w);
+  btn.disabled = true;
+  try {
+    if (act === "move") {
+      await api("POST", `/watches/${w.id}/move`, { departure: btn.dataset.time });
+      toast(`Plan changed to ${dayTime(btn.dataset.time)}. Still watching.`);
+    } else if (act === "check") {
+      const before = w.alerts.length;
+      const now = await api("POST", `/watches/${w.id}/check`, {});
+      if (now.error) toast(now.error, "alert");
+      else if (now.alerts.length === before) toast("Just checked. Nothing has changed.");
+    } else if (act === "remove") {
+      await api("DELETE", `/watches/${w.id}`);
+      toast("Stopped watching this trip");
+    }
+  } catch (err) {
+    toast(err.message, "alert");
+  }
+  loadWatches();
+}
+
+async function openTrip(w) {
+  refreshPlaceSelects(w.from, w.to);
+  state.vehicle = w.vehicle;
+  renderVehicles();
+  $("departure").value = w.departure;
+  setMode("forecast");
+  await loadTrip();
+  check();
+}
+
+async function watchTrip() {
+  const btn = $("watch-btn"), label = btn.querySelector(".cta-text"), idle = label.innerHTML;
+  btn.disabled = true;
+  label.innerHTML = `<span class="spinner"></span>First look at your road…`;
+  showError("");
+  try {
+    await api("POST", "/watches", { from: $("from").value, to: $("to").value, departure: $("departure").value, vehicle: state.vehicle });
+    await loadWatches();
+    if (state.result) renderVerdict(state.result);
+    toast("Saved. We're watching your road.", "bell");
+    $("my-trips").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) {
+    showError(err.message);
+    $("error").scrollIntoView({ behavior: "smooth", block: "center" });
+  } finally {
+    btn.disabled = false;
+    label.innerHTML = idle;
+  }
+}
+$("watch-btn").addEventListener("click", watchTrip);
+
+async function checkAllTrips() {
+  await Promise.allSettled(state.watches.filter((w) => w.stage === "active").map((w) => api("POST", `/watches/${w.id}/check`, {})));
+  loadWatches();
+}
+
+let lastWatches = "";
+async function loadWatches() {
+  try {
+    const r = await api("GET", "/watches");
+    state.watches = r.watches;
+    $("every-chip").textContent = `Checking every ${r.every_min} min`;
+    $("watch-down").hidden = true;
+    announce();
+    // Rebuild the cards only when something changed, so a click is never lost to a redraw.
+    const now = JSON.stringify(r.watches) + [...freshAlerts].join();
+    if (now !== lastWatches) {
+      lastWatches = now;
+      renderWatches();
+    }
+    document.querySelectorAll(".ago[data-at]").forEach((el) => (el.textContent = agoText(el.dataset.at)));
+    if (!state.tgLink) loadTelegram();     // they may have sent /stop to the bot
+  } catch (err) {
+    if (!state.watches.length) return;
+    $("watch-down").innerHTML = `${ic("eyeOff")}<span><b>We can't reach the server, so nobody is watching your road right now.</b> Don't read silence as safe. ${esc(err.message)}</span>`;
+    $("watch-down").hidden = false;
+  }
+}
+
+// =============== telling you ===============
+const PAGE_TITLE = document.title;
+function announce() {
+  const news = state.watches.flatMap((w) => w.alerts.filter((a) => !seen.ids.has(a.id)).map((a) => ({ ...a, trip: `${w.from} → ${w.to}` })));
+  news.forEach((a) => seen.add(a.id));
+  const loud = news.filter((a) => !QUIET.has(a.kind)).sort((a, b) => a.at.localeCompare(b.at));
+  if (!loud.length) return;
+  loud.forEach((a) => {
+    freshAlerts.add(a.id);
+    if ("Notification" in window && Notification.permission === "granted") {
+      const n = new Notification(a.title, { body: `${a.trip}: ${a.body}`, tag: a.id });
+      n.onclick = () => { window.focus(); $("my-trips").scrollIntoView({ block: "start" }); n.close(); };
+    }
+  });
+  const last = loud[loud.length - 1];
+  toast(`${last.trip}: ${last.title}`, ALERT_IC[last.kind] || "bell", 9000);
+  if (document.hidden) document.title = `(${freshAlerts.size}) ${PAGE_TITLE}`;
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { document.title = PAGE_TITLE; loadWatches(); }
+});
+
+function renderNotify() {
+  const can = "Notification" in window ? Notification.permission : "denied";
+  const text = { granted: "Notifications on", denied: "Alerts show on this page", default: "Turn on notifications" }[can];
+  $("notify-btn").innerHTML = `${ic("bell")}<span>${text}</span>`;
+  $("notify-btn").disabled = can !== "default";
+  $("notify-btn").title = can === "denied" ? "This browser is blocking notifications for this site. Allow them in the browser's site settings." : "";
+}
+$("notify-btn").addEventListener("click", async () => {
+  await Notification.requestPermission();
+  renderNotify();
+});
+renderNotify();
+
+// =============== Telegram ===============
+const TG_POLL_SECONDS = 3;
+
+let lastTelegram = "";
+async function loadTelegram() {
+  try {
+    state.tg = await api("GET", "/telegram");
+  } catch {
+    state.tg = { enabled: false };
+  }
+  if (state.tg.linked && state.tgLink) {
+    stopLinking();
+    toast(`Telegram connected. Messages will go to ${state.tg.linked.name}.`, "send", 6000);
+  }
+  const now = JSON.stringify([state.tg, state.watches.length > 0, !!state.tgLink]);
+  if (now !== lastTelegram) {      // same as above: don't redraw buttons under someone's finger
+    lastTelegram = now;
+    renderTelegram();
+  }
+}
+
+function stopLinking() {
+  clearInterval(state.tgLink?.timer);
+  state.tgLink = null;
+}
+
+function loadQrLibrary() {
+  if (window.qrcode) return Promise.resolve();
+  return new Promise((ok, fail) => {
+    const s = document.createElement("script");
+    s.src = "https://unpkg.com/qrcode-generator@1.4.4/qrcode.js";
+    s.onload = ok;
+    s.onerror = fail;
+    document.head.appendChild(s);
+  });
+}
+
+async function drawQr(url) {
+  try {
+    await loadQrLibrary();
+    const qr = window.qrcode(0, "M");
+    qr.addData(url);
+    qr.make();
+    const box = $("tg-qr");
+    if (box) box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  } catch {
+    $("tg-qr")?.remove();     // no QR code: the link still works
+  }
+}
+
+function renderTelegram() {
+  const tg = state.tg, box = $("tg-box");
+  $("demo-tg-wrap").hidden = !tg.linked;
+  box.hidden = !state.watches.length;
+  if (!tg.enabled) {
+    box.className = "tg-box off";
+    box.innerHTML = `${ic("phone")}<span>Want these messages on your phone? Telegram isn't set up on this server yet: add a bot token (README, section Telegram).</span>`;
+    return;
+  }
+  if (tg.error && !tg.linked) {
+    box.className = "tg-box warn";
+    box.innerHTML = `${ic("alert")}<span>${esc(tg.error)}</span>`;
+    return;
+  }
+  if (tg.linked) {
+    box.className = "tg-box on";
+    box.innerHTML = `<span class="tg-ic">${ic("send")}</span><span><b>Telegram connected.</b> Messages go to ${esc(tg.linked.name)}'s chat with @${esc(tg.bot)}.</span>
+      <span class="tg-actions"><button type="button" class="ghost small" id="tg-test">Send a test</button><button type="button" class="ghost small" id="tg-off">Disconnect</button></span>`;
+    $("tg-test").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;     // gone from the event once we've awaited
+      btn.disabled = true;
+      try { await api("POST", "/telegram/test", {}); toast("Test sent. Check Telegram.", "send"); }
+      catch (err) { toast(err.message, "alert"); }
+      btn.disabled = false;
+    });
+    $("tg-off").addEventListener("click", async () => {
+      await api("DELETE", "/telegram").catch((err) => toast(err.message, "alert"));
+      toast("Telegram disconnected");
+      loadTelegram();
+    });
+    return;
+  }
+  if (state.tgLink) {
+    const l = state.tgLink;
+    box.className = "tg-box linking";
+    box.innerHTML = `<div class="tg-qr" id="tg-qr" aria-label="QR code to open the bot on your phone"></div>
+      <div class="tg-steps"><b>Connect Telegram</b>
+        <ol><li>Scan the code with your phone's camera, or <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">open @${esc(tg.bot)}</a>.</li>
+          <li>Press <b>Start</b> in Telegram.</li></ol>
+        <p class="tg-wait"><span class="spinner dark"></span>Waiting for you to press Start… This link works until ${esc(hhmm(l.expires))}.</p>
+        <button type="button" class="ghost small" id="tg-cancel">Cancel</button></div>`;
+    drawQr(l.url);
+    $("tg-cancel").addEventListener("click", () => { stopLinking(); lastTelegram = ""; loadTelegram(); });
+    return;
+  }
+  box.className = "tg-box";
+  box.innerHTML = `<span class="tg-ic">${ic("send")}</span><span><b>Get these messages on your phone.</b> We'll send them to Telegram as well, even when this page is closed.</span>
+    <span class="tg-actions"><button type="button" class="btn" id="tg-connect">${ic("send")}Connect Telegram</button></span>`;
+  $("tg-connect").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const link = await api("POST", "/telegram/link", {});
+      state.tgLink = { ...link, timer: setInterval(() => {
+        if (new Date(state.tgLink.expires) < new Date()) { stopLinking(); loadTelegram(); return; }
+        loadTelegram();
+      }, TG_POLL_SECONDS * 1000) };
+      renderTelegram();
+    } catch (err) {
+      toast(err.message, "alert");
+      btn.disabled = false;
+    }
+  });
+}
+
+// =============== storm demo ===============
+const demo = { data: null, timer: null, i: 0 };
+
+function demoFrame(i) {
+  const { frames } = demo.data, f = frames[i];
+  const answer = f.trip, [icon] = STATE_UI[answer.state];
+  $("demo-time").textContent = $("phone-time").textContent = hhmm(f.time);
+  const h = Number(f.time.slice(11, 13)), eve = f.time.slice(0, 10) !== demo.data.planned.slice(0, 10);
+  $("demo-day").textContent = eve ? (h < 21 ? "The evening before" : "You're asleep") : h < 6 ? "You're asleep" : "The day of your trip";
+  $("demo-bar").style.width = `${(i / (frames.length - 1)) * 100}%`;
+  $("demo-answer").className = `demo-answer ${answer.state}`;
+  $("demo-answer").innerHTML = `${ic(icon)}<span>${esc(answer.headline)}</span>`;
+  $("demo-strip").innerHTML = roadStrip(answer.ratings);
+  if (f.event) {
+    $("demo-events").insertAdjacentHTML("afterbegin",
+      `<li>${ic(f.event.kind === "news" ? "news" : "cloud")}<time>${hhmm(f.time)}</time><span>${esc(f.event.text)}</span></li>`);
+  }
+  if (f.alert) {
+    if (demo.playing && $("demo-tg").checked && state.tg.linked) {
+      const n = frames.slice(0, i).filter((x) => x.alert).length;
+      api("POST", "/telegram/demo", { n }).catch((err) => toast(err.message, "alert"));
+    }
+    $("phone-alerts").querySelector(".phone-quiet")?.remove();
+    $("phone-alerts").insertAdjacentHTML("afterbegin",
+      `<div class="push ${esc(f.alert.level)}"><div class="push-top"><span class="push-ic">${ic(ALERT_IC[f.alert.kind] || "bell")}</span>Barf-o-Meter<time>${hhmm(f.time)}</time></div>
+        <b>${esc(f.alert.title)}</b><p>${esc(f.alert.body)}</p></div>`);
+  }
+  const sent = frames.slice(0, i + 1).filter((x) => x.alert).length;
+  $("demo-count").textContent = `${plural(i + 1, "check")} · ${plural(sent, "message")}`;
+}
+
+function demoReset() {
+  clearTimeout(demo.timer);
+  demo.i = 0;
+  $("demo-events").innerHTML = "";
+  $("phone-alerts").innerHTML = `<p class="phone-quiet">No messages. Your plan works.</p>`;
+  demoFrame(0);
+}
+
+function demoStep() {
+  const f = demo.data.frames[demo.i];
+  if (demo.i >= demo.data.frames.length - 1) {
+    $("demo-play").innerHTML = `${ic("refresh")}<span>Play it again</span>`;
+    $("demo-count").innerHTML = `<b>${demo.data.checks} checks, ${demo.data.alerts} messages.</b> You never had to open the app.`;
+    demo.timer = null;
+    demo.playing = false;
+    return;
+  }
+  demo.timer = setTimeout(() => { demoFrame(++demo.i); demoStep(); }, f.alert ? 4200 : f.event ? 2400 : 1300);
+}
+
+async function loadDemo() {
+  demo.data = await api("GET", "/demo");
+  demoReset();
+}
+$("demo-play").addEventListener("click", async () => {
+  try {
+    if (demo.timer) {          // playing: jump to the end
+      clearTimeout(demo.timer);
+      demo.playing = false;    // and don't send the skipped messages to Telegram
+      while (demo.i < demo.data.frames.length - 1) demoFrame(++demo.i);
+      return demoStep();
+    }
+    if (!demo.data) await loadDemo();
+    demoReset();
+    demo.playing = true;
+    $("demo-play").innerHTML = `${ic("arrow")}<span>Skip to the end</span>`;
+    demoStep();
   } catch (err) {
     toast(err.message, "alert");
   }
@@ -806,12 +1205,13 @@ $("report-form").addEventListener("submit", async (e) => {
 
 // =============== start ===============
 (async function init() {
-  const now = new Date();
-  now.setMinutes(0, 0, 0);
-  $("departure").value = localIso(now);
+  const start = new Date(Date.now() + 864e5);
+  start.setHours(10, 0, 0, 0);
+  $("departure").value = localIso(start);
   const lastWeek = new Date(Date.now() - 7 * 864e5);
   $("replay-date").value = localIso(lastWeek).slice(0, 10);
   setMode("forecast");
+  loadDemo().catch(() => {});
   try {
     const [p, v] = await Promise.all([api("GET", "/places"), api("GET", "/vehicles")]);
     state.places = p.places;
@@ -822,6 +1222,9 @@ $("report-form").addEventListener("submit", async (e) => {
     const to = refreshPlaceSelects(p.default.from, p.default.to);
     $("to").value = to;
     renderVehicles();
+    loadWatches();
+    loadTelegram();
+    setInterval(loadWatches, POLL_SECONDS * 1000);
     await loadTrip();
   } catch (err) {
     showError(`Could not reach the API at "${API}": ${err.message}`);

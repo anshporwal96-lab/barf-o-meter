@@ -6,6 +6,8 @@ Modes:
   sample   - a built-in synthetic storm scenario that works offline (clearly labelled in the UI)
 """
 import json
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +27,11 @@ ARCHIVE_VARS = [
     "wind_speed_10m", "wind_gusts_10m",
 ]
 CORE_VARS = ["temperature_2m", "precipitation", "snowfall", "wind_speed_10m"]
+
+# Forecast models update at most hourly, and every stretch counts towards Open-Meteo's daily limit.
+# So trips on the same road share one forecast for a while, however often they are checked.
+CACHE_MINUTES = 50
+_cache, _cache_lock = {}, threading.Lock()
 
 
 class WeatherError(Exception):
@@ -73,14 +80,31 @@ def _to_series(item):
     return series
 
 
-def fetch(points, mode="forecast", day=None):
+def fetch_forecast(points, days=3):
+    """Live forecast for `days` days from today, reused for CACHE_MINUTES."""
+    days = max(3, days)
+    key = (days, tuple((p["lat"], p["lon"], p.get("elev")) for p in points))
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and time.time() - hit[0] < CACHE_MINUTES * 60:
+            return hit[1]
+    wx = fetch(points, "forecast", days=days)
+    with _cache_lock:
+        now = time.time()
+        for k in [k for k, v in _cache.items() if now - v[0] > CACHE_MINUTES * 60]:
+            del _cache[k]
+        _cache[key] = (now, wx)
+    return wx
+
+
+def fetch(points, mode="forecast", day=None, days=3):
     """Return one hourly series per point (same order as `points`).
 
     points: list of {"lat", "lon"}; day: a date, required for replay mode.
     """
     if mode == "forecast":
         url, variables = FORECAST_URL, FORECAST_VARS
-        extra = {"past_days": 3, "forecast_days": 3}
+        extra = {"past_days": 3, "forecast_days": days}
     elif mode == "replay":
         if day is None:
             raise WeatherError("Pick a date to replay")
