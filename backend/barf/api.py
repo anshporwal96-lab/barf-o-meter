@@ -1,6 +1,21 @@
 """HTTP API. The same code runs on AWS Lambda (handler) and locally (scripts/dev_server.py).
 
-Routes:
+Watched trips (the browser sends a random id in the x-watcher header, so people only see their own):
+  GET    /watches                    your saved trips, each with its current answer and alerts
+  POST   /watches                    {from, to, departure, vehicle}: start watching a trip
+  POST   /watches/{id}/check         check it now
+  POST   /watches/{id}/move          {departure}: take a new departure time
+  DELETE /watches/{id}               stop watching
+  GET    /demo                       a made-up storm night played through the real alert logic
+
+Telegram (only when TELEGRAM_BOT_TOKEN is set):
+  GET    /telegram                   is it set up, and is this browser connected (also reads new bot messages)
+  POST   /telegram/link              a one-time t.me link to connect a chat
+  POST   /telegram/test              send a test message
+  POST   /telegram/demo              {n}: send the storm demo's n-th message, labelled as a demo
+  DELETE /telegram                   disconnect
+
+Roads and one-off checks:
   GET  /places                       every town, grouped into connected road networks
   GET  /vehicles                     vehicle types and their tips
   GET  /trip?from=&to=               the road between two towns, split into stretches
@@ -15,7 +30,7 @@ import json
 import urllib.parse
 from datetime import date, datetime, timedelta, timezone
 
-from . import news, samples, vehicles, weather
+from . import demo, news, samples, telegram, vehicles, watch, weather
 from .advisories import parse_advisory, ranges_on_trip
 from .assess import verdict
 from .route import DEFAULT_FROM, DEFAULT_TO, NoRoute, build_stretches, place_km, places, plan_trip
@@ -89,7 +104,7 @@ def assess(body):
         now = departure   # in a replay, "now" is the moment you would have left
         wx = weather.fetch(points, "replay", day)
     elif mode == "forecast":
-        wx = weather.fetch(points, "forecast")
+        wx = weather.fetch_forecast(points)
     else:
         raise BadRequest("data must be forecast, replay or sample")
 
@@ -118,7 +133,10 @@ def add_advisory(body):
     adv["created_at"] = now_ist().isoformat()
     if not adv["spans"]:
         adv["warning"] = "No place on our roads was recognised, so this advisory is saved but not used."
-    return get_store().add("advisory", adv)
+    saved = get_store().add("advisory", adv)
+    if adv["spans"]:
+        watch.make_all_due(now_ist())    # travellers shouldn't wait half an hour to hear about a closure
+    return saved
 
 
 def list_advisories(params):
@@ -142,8 +160,58 @@ def add_report(body):
                                       "created_at": now_ist().isoformat()})
 
 
-def dispatch(method, path, body, query=None):
-    """Returns (status_code, payload)."""
+def _watches(method, path, body, watcher):
+    """Everything under /watches."""
+    if not watcher:
+        raise BadRequest("Missing the x-watcher header")
+    parts, now = path.strip("/").split("/"), now_ist()
+    try:
+        if len(parts) == 1 and method == "GET":
+            return 200, {"watches": watch.list_for(watcher), "every_min": watch.CHECK_EVERY_MIN,
+                         "max_days": watch.MAX_DAYS_AHEAD}
+        if len(parts) == 1 and method == "POST":
+            return 201, watch.create(watcher, body, now)
+        if len(parts) == 2 and method == "DELETE":
+            watch.remove(watcher, parts[1])
+            return 204, None
+        if len(parts) == 3 and method == "POST" and parts[2] == "check":
+            return 200, watch.check_now(watcher, parts[1], now)
+        if len(parts) == 3 and method == "POST" and parts[2] == "move":
+            return 200, watch.move(watcher, parts[1], body, now)
+    except (watch.WatchError, NoRoute) as e:
+        raise BadRequest(str(e))
+    return 404, {"error": f"No route for {method} {path}"}
+
+
+def _telegram(method, path, body, watcher):
+    """Everything under /telegram."""
+    if not watcher:
+        raise BadRequest("Missing the x-watcher header")
+    now = now_ist()
+    try:
+        if path == "/telegram" and method == "GET":
+            telegram.sync(now)          # someone may have just pressed Start
+            return 200, telegram.status(watcher)
+        if not telegram.enabled():
+            raise BadRequest("Telegram isn't set up on this server. See the README, section Telegram.")
+        if path == "/telegram" and method == "DELETE":
+            telegram.unlink(watcher)
+            return 204, None
+        if path == "/telegram/link" and method == "POST":
+            return 200, telegram.start_link(watcher, now)
+        if path == "/telegram/test" and method == "POST":
+            telegram.send_test(watcher)
+            return 200, {"sent": True}
+        if path == "/telegram/demo" and method == "POST":
+            telegram.send_demo(watcher, body.get("n"), now)
+            return 200, {"sent": True}
+    except telegram.TelegramError as e:
+        return 502, {"error": str(e)}
+    return 404, {"error": f"No route for {method} {path}"}
+
+
+def dispatch(method, path, body, query=None, watcher=None):
+    """Returns (status_code, payload). watcher: the browser's random id, from the x-watcher header."""
     path = "/" + path.strip("/")
     if path.startswith("/api/") or path == "/api":
         path = path[4:] or "/"
@@ -156,6 +224,12 @@ def dispatch(method, path, body, query=None):
         if method == "GET" and path in ("/trip", "/route"):
             trip = _trip(params)
             return 200, _trip_payload(trip, build_stretches(trip))
+        if path == "/watches" or path.startswith("/watches/"):
+            return _watches(method, path, body, (watcher or "")[:64])
+        if path == "/telegram" or path.startswith("/telegram/"):
+            return _telegram(method, path, body, (watcher or "")[:64])
+        if method == "GET" and path == "/demo":
+            return 200, demo.play(now_ist())
         if method == "POST" and path == "/assess":
             return 200, assess(body)
         if method == "GET" and path == "/news":
@@ -166,6 +240,7 @@ def dispatch(method, path, body, query=None):
             return 201, add_advisory(body)
         if method == "DELETE" and path.startswith("/advisories/"):
             get_store().delete("advisory", path.rsplit("/", 1)[1])
+            watch.make_all_due(now_ist())
             return 204, None
         if method == "GET" and path == "/reports":
             return 200, get_store().list("report")
@@ -176,7 +251,7 @@ def dispatch(method, path, body, query=None):
         return 400, {"error": str(e)}
     except weather.WeatherError as e:
         reason = str(e).rstrip(". ")
-        return 502, {"error": f"{reason}. Tip: switch 'Weather data' to 'Sample storm' to demo offline."}
+        return 502, {"error": f"{reason}. Try again in a few minutes. The storm demo works offline."}
 
 
 def parse_query(qs):
@@ -197,6 +272,16 @@ def handler(event, context):
     except json.JSONDecodeError:
         return {"statusCode": 400, "headers": {"content-type": "application/json"},
                 "body": json.dumps({"error": "Body must be JSON"})}
-    status, payload = dispatch(method, event.get("rawPath", "/"), body, parse_query(event.get("rawQueryString")))
+    watcher = (event.get("headers") or {}).get("x-watcher")
+    status, payload = dispatch(method, event.get("rawPath", "/"), body, parse_query(event.get("rawQueryString")),
+                               watcher)
     return {"statusCode": status, "headers": {"content-type": "application/json"},
             "body": "" if payload is None else json.dumps(payload, ensure_ascii=False)}
+
+
+def scheduled_handler(event, context):
+    """AWS Lambda entry point for the timer (EventBridge): check every watched trip whose turn it is."""
+    telegram.sync(now_ist(), force=True)     # answer /stop and /status sent to the bot
+    result = watch.run_due(now_ist())
+    print(json.dumps(result))
+    return result

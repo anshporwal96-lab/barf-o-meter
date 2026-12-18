@@ -12,7 +12,7 @@ STORM_END_H = 9      # 09:00 on the travel day
 STORM_PRECIP_MM = 2.5
 
 
-def _point_series(elev, day):
+def _point_series(elev, day, storm_start, storm_end):
     start = datetime(day.year, day.month, day.day) - timedelta(days=3)
     s = {k: [] for k in ["time", "temperature_2m", "dew_point_2m", "precipitation", "rain",
                          "snowfall", "snow_depth", "freezing_level_height", "visibility",
@@ -21,7 +21,7 @@ def _point_series(elev, day):
     for h in range(24 * 6):
         t = start + timedelta(hours=h)
         rel = (t - datetime(day.year, day.month, day.day)).total_seconds() / 3600
-        storm = STORM_START_H <= rel < STORM_END_H
+        storm = storm_start <= rel < storm_end
         temp = 8 - (elev - 2000) * 0.0065 + 5 * math.sin(2 * math.pi * (t.hour - 9) / 24)
         if storm:
             temp -= 6
@@ -46,5 +46,6 @@ def _point_series(elev, day):
     return s
 
 
-def fetch(points, day):
-    return [_point_series(p["elev"], day) for p in points]
+def fetch(points, day, storm=(STORM_START_H, STORM_END_H)):
+    """storm: (start, end) in hours from midnight at the start of the travel day."""
+    return [_point_series(p["elev"], day, *storm) for p in points]

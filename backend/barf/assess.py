@@ -220,7 +220,7 @@ def group_issues(results, vehicle):
     return issues
 
 
-def _stats(results, vehicle):
+def trip_stats(results, vehicle):
     minutes = sum((r["km_end"] - r["km_start"]) / (TUNNEL_SPEED_KMH if r["tunnel"] else vehicle["speed_kmh"]) * 60
                   for r in results)
     temps = [r["temperature"] for r in results if r["temperature"] is not None]
@@ -290,7 +290,7 @@ def verdict(route, stretches, weather, departure, vehicle, advisories=(), report
         "reasons": reasons,
         "issues": issues,
         "departure_options": options,
-        "stats": _stats(results, vehicle),
+        "stats": trip_stats(results, vehicle),
         "pack": _pack_list(results, issues, vehicle),
         "uncertain_count": sum(1 for i in issues if i["uncertain_some"]),
         "stretches": results,

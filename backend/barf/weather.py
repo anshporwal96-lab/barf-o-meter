@@ -34,6 +34,11 @@ CORE_VARS = ["temperature_2m", "precipitation", "snowfall", "wind_speed_10m"]
 MODELS = ["ecmwf_ifs025", "gfs_seamless", "icon_seamless"]
 MODEL_NAMES = {"ecmwf_ifs025": "ECMWF", "gfs_seamless": "GFS", "icon_seamless": "ICON"}
 
+# Forecast models update at most hourly, and every stretch counts towards Open-Meteo's daily limit.
+# So trips on the same road share one forecast for a while, however often they are checked.
+CACHE_MINUTES = 50
+_fc_cache, _fc_cache_lock = {}, threading.Lock()
+
 
 class WeatherError(Exception):
     pass
@@ -140,14 +145,31 @@ def describe(series_list, mode):
     return None
 
 
-def fetch(points, mode="forecast", day=None):
+def fetch_forecast(points, days=3):
+    """Live forecast for `days` days from today, reused for CACHE_MINUTES."""
+    days = max(3, days)
+    key = (days, tuple((p["lat"], p["lon"], p.get("elev")) for p in points))
+    with _fc_cache_lock:
+        hit = _fc_cache.get(key)
+        if hit and time.time() - hit[0] < CACHE_MINUTES * 60:
+            return hit[1]
+    wx = fetch(points, "forecast", days=days)
+    with _fc_cache_lock:
+        now = time.time()
+        for k in [k for k, v in _fc_cache.items() if now - v[0] > CACHE_MINUTES * 60]:
+            del _fc_cache[k]
+        _fc_cache[key] = (now, wx)
+    return wx
+
+
+def fetch(points, mode="forecast", day=None, days=3):
     """Return one hourly series per point (same order as `points`).
 
     points: list of {"lat", "lon"}; day: a date, required for replay mode.
     """
     if mode == "forecast":
         url, variables = FORECAST_URL, FORECAST_VARS
-        extra = {"past_days": 3, "forecast_days": 3}
+        extra = {"past_days": 3, "forecast_days": days}
         try:
             items = _request(url, points, variables, {**extra, "models": ",".join(MODELS)})
             return [_to_blended_series(it, MODELS) for it in items]

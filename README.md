@@ -1,6 +1,6 @@
 # ❄️ Barf-o-Meter
 
-**Know the snow before you go.** Hazard alerts for *your* trip through snow country in the Indian Himalayas.
+**Save your trip once. We'll watch the road.** Barf-o-Meter keeps checking snow, ice and closures on *your* road through the Indian Himalayas, and tells you only when your plan needs to change.
 
 > Built for **Winter Hacks** (WeMakeDevs × AWS Builder Center, Bharat Builds Tour).
 
@@ -17,18 +17,19 @@ Every winter, snow shuts mountain roads in Himachal Pradesh and Jammu & Kashmir,
 - Police [turned back 250 vehicles at Atal Tunnel](https://www.tribuneindia.com/news/himachal/250-tourist-vehicles-sent-back-from-atal-tunnel-after-snow-192950), allowing only 4×4s with permission.
 - About [6,000 tourists were evacuated overnight](https://newsonair.gov.in/snowfall-disrupts-normal-life-in-lahaul-spiti-himachal-pradesh) near Atal Tunnel.
 
-Information exists, but it's scattered: weather forecasts, police and PWD notices, news, and word of mouth. Alert apps work at district level. **Nobody answers the traveller's actual question:**
+Information exists, but it's scattered: weather forecasts, police and PWD notices, news, and word of mouth. Alert apps work at district level. And conditions change overnight: a road that looked fine when you planned the trip is closed by morning. **Nobody keeps answering the traveller's actual question:**
 
-> *"Is my route safe right now, for my vehicle, and if not, when should I leave?"*
+> *"Is my route still safe, for my vehicle, at the time I'm leaving? And if not, when should I leave instead?"*
+
+A search engine or a chatbot can answer that once, when you ask. Barf-o-Meter keeps asking for you.
 
 That matters most for people who **have to** travel: a Lahaul resident taking a parent to hospital in Kullu, a student going down for exams, a supply driver, a family heading home.
 
 ## What Barf-o-Meter does
 
-1. **Enter your trip:** from and to (39 towns on 6 mountain roads in Himachal and J&K), departure time, and one of 8 vehicle types.
+1. **Save your trip once:** from and to (39 towns on 6 mountain roads in Himachal and J&K), departure time (up to 5 days ahead), and one of 8 vehicle types.
    Trips can run in either direction and join roads, e.g. Kullu → Sissu or Jammu → Gulmarg.
-2. **It splits the route into ~3 km stretches** and works out *when you'll reach each one*.
-3. **For each stretch, at that hour**, it checks:
+2. **We keep checking, every 30 minutes.** The route is split into ~3 km stretches, and for each one, *at the hour you'll reach it*, we check:
    - ❄️ **Fresh snow on the road:** forecast snowfall plus freezing level vs road altitude, with thresholds that depend on your vehicle
    - 🧊 **Black ice:** a wet road (melt, rain or near-saturated air) followed by a freeze, worse on shaded stretches
    - 🌫️ **Visibility and whiteout:** low visibility, snow with strong gusts
@@ -37,9 +38,32 @@ That matters most for people who **have to** travel: a Lahaul resident taking a 
    - 💨 **Strong crosswinds:** for tall vans, buses, trucks and two-wheelers
    - 📢 **Official advisories:** closures and "4×4 only" orders, which **override the forecast**
    - 📰 **Road news, automatically:** recent headlines about each road are read and placed on the route (closed / 4×4 only / reopened / caution); the newest wins and they expire after 24 hours
-   - 🚗 **Traveller reports:** fade with age (half-life 3 hours)
-4. **One clear verdict:** 🟢 *Go* · ⏳ *Don't leave at 07:00, leave at 13:00* · ⛔ *Don't go*. It searches the next 24 hours for the earliest safe departure,
-   and shows every departure hour as a colour strip, a few plain-language warning cards (what, where, when you're there, what to do), and a packing list.
+   - 🚗 **Traveller reports:** fade with age (half-life 3 hours), used when you leave within 6 hours
+
+   We also look at every departure time from 12 hours before to 24 hours after yours, so we always know the nearest safe time.
+3. **You hear from us only when the answer changes.** Each check is compared with what you were last *told*:
+
+| Message | When |
+|---|---|
+| ⛔ **Road closed** | A closure (or "4×4 only", if you don't have one) is newly reported on your road. Five articles about one closure are one message. |
+| 🔴 **Don't leave at 07:00** | Your time was fine and now it isn't. Comes with the new safe time. |
+| ⏰ **Safe time moved** | The safe time we gave you no longer works. Here's the next one. |
+| ⏰ **Leave by 11:00** | Your time still works, but the safe window is closing soon after it. |
+| 🟢 **07:00 is safe again** / **Safe to leave from 13:00** | Things improved, *and stayed improved for an hour*. |
+| 🔔 **Final check** | About an hour before you leave: still safe, and what to take care with. |
+| 🚗 **Ahead of you** | You're on the road and something new and dangerous is in front of you. |
+| 👁️ **We can't check your road** | Checks have failed for 3 hours. Silence must never look like "safe". |
+
+Rules that keep it trustworthy:
+- **Bad news is sent at once; good news only after it has held for an hour**, so a forecast wobbling around a threshold doesn't send you back and forth.
+- **A closure can't "disappear" because the news service is down.** And if no one has reported a closure for 24 hours, we say exactly that ("call 112 to confirm"), never "reopened".
+- **Hours with no forecast are not called safe.**
+- A **new official notice makes every watched trip due at once**, so nobody waits half an hour to hear about a closure.
+
+Every trip card shows the current answer, the road as a coloured strip, when it was last checked, and every message, with a one-tap **Switch to 13:00**.
+
+### Try the storm demo
+No storm in the forecast today? The page has a **storm demo**: you save Manali → Keylong for 10:00 and go to bed, and in under a minute you watch a night of changing forecasts and headlines arrive as messages on a phone. The weather and headlines are made up and labelled so; the alert logic is exactly the code that runs for real trips. It takes 20 checks and sends 4 messages: *Leave by 11:00 → Don't leave at 10:00 → Road closed → Safe to leave from 13:00*.
 
 ### Vehicle types
 The same road means different risks for different vehicles. Each type has its own fresh-snow and crosswind limits, mountain speed (which changes *when* you reach each stretch), and rules:
@@ -57,9 +81,10 @@ The same road means different risks for different vehicles. Each type has its ow
 Deciding **which warnings actually apply to your route and time**, when:
 - official advisories are free text ("closed beyond Solang Nala") and must become real road stretches,
 - updates lag by hours and traveller reports contradict each other,
-- and the answer depends on your vehicle.
+- the answer depends on your vehicle,
+- and a message that cries wolf gets ignored, while one that comes too late is useless.
 
-Our approach: advisories and news headlines are converted to km ranges on every road they mention (Amazon Bedrock, with a keyword fallback), so they land in the right place on any trip in either direction. Official notices always win, news is newest-wins and expires after a day, traveller reports lose weight over time, and every hazard says *why* it was raised.
+Our approach: advisories and news headlines are converted to km ranges on every road they mention (Amazon Bedrock, with a keyword fallback), so they land in the right place on any trip in either direction. Official notices always win, news is newest-wins and expires after a day, traveller reports lose weight over time, and every hazard says *why* it was raised. On top of that, each watched trip remembers what you were told, so we can tell a real change from noise.
 
 ### What we never claim
 - ❌ "Predicts avalanches" → ✅ flags **avalanche-favourable conditions** and tells you to follow official warnings.
@@ -71,31 +96,40 @@ Our approach: advisories and news headlines are converted to km ranges on every 
 ```mermaid
 flowchart LR
   U[Traveller's browser<br/>Amplify Hosting] -->|HTTPS| G[API Gateway<br/>HTTP API]
-  G --> L[AWS Lambda<br/>Python risk engine]
-  L -->|hourly forecast & history| W[(Open-Meteo)]
+  G --> L[AWS Lambda<br/>API + risk engine]
+  E[EventBridge<br/>every 5 min] --> C[AWS Lambda<br/>trip checker]
+  L & C -->|hourly forecast| W[(Open-Meteo)]
+  L & C -->|road headlines| N[(Google News RSS)]
   L -->|read advisories| B[Amazon Bedrock]
-  L <--> D[(DynamoDB<br/>advisories & reports)]
+  L & C <--> D[(DynamoDB<br/>watched trips, advisories, reports)]
+  C -->|alerts| T[Telegram Bot API]
+  T -->|/start, /stop| C
 ```
 
 | AWS service | Job |
 |---|---|
-| **Lambda** | Splits the route, fetches weather, applies the hazard rules, finds the best departure time |
+| **Lambda** (API) | Saves trips, splits routes, applies the hazard rules, finds the best departure time |
+| **Lambda** (checker) + **EventBridge** | Every 5 minutes, re-checks each trip that is due (every 30 minutes, or at once after a new official notice), records any message and sends it to Telegram |
 | **API Gateway (HTTP API)** | Public API for the web app |
-| **DynamoDB** | Stores official advisories and traveller reports |
+| **DynamoDB** | Watched trips with their messages, official advisories and traveller reports |
 | **Amazon Bedrock** | Turns free-text advisories into structured closures on the route |
 | **Amplify Hosting** | Hosts the web app |
 
-Planned: **EventBridge** (scheduled re-checks of saved trips) and **SNS** (alerts when your route turns red), plus **Location Service** for routes beyond the built-in one.
+Planned: **SMS (SNS)** for people without Telegram, plus **Location Service** for routes beyond the built-in ones.
 
-## Weather data modes
+Each browser gets a random id (sent as the `x-watcher` header) so people only see and change their own trips. It isn't an account and isn't linked to who you are.
+
+## One-off checks and weather data
+
+Not ready to save a trip? **Check it once** gives the same stretch-by-stretch answer without watching.
 
 | Mode | What it uses | When to use |
 |---|---|---|
-| **Live forecast** | Average of three models (ECMWF, GFS, ICON) via Open-Meteo, including the last 3 days for look-back rules | Real trips |
-| **Replay a past day** | Open-Meteo historical archive | Backtesting: replay a day when roads really closed |
-| **Sample storm** | A **synthetic** storm built into the code, clearly labelled in the UI | Offline demos and tests |
+| **Live forecast** | Average of three models (ECMWF, GFS, ICON) via Open-Meteo, including the last 3 days for look-back rules | Watched trips and one-off checks |
+| **Past day** | Open-Meteo historical archive | Backtesting: replay a day when roads really closed (e.g. 23 Dec 2024, Solang–Atal Tunnel) |
+| **Storm demo** | A **synthetic** storm built into the code, clearly labelled in the UI | Offline demos and tests |
 
-All weather for the whole route is fetched in **one request** and cached for 20 minutes, to keep within Open-Meteo's free daily limits. Each stretch sends its **road elevation**, so the forecast is for the road, not for the model's average terrain around it.
+All weather for a route is fetched in **one request**, and trips on the same road share it for 50 minutes (forecast models update about hourly), to stay within Open-Meteo's free daily limits. Each stretch sends its **road elevation**, so the forecast is for the road, not for the model's average terrain around it.
 
 **Why three models?** In Dec 2026 we compared live results with minimum temperatures that IMD measured (as reported in the news). Open-Meteo's single default model ran 3–8 °C too cold in these valleys (Srinagar −8.4 °C forecast vs about 0 °C measured); the average of ECMWF, GFS and ICON was within about 2 °C. Every weather warning is also checked against each model on its own: a red that only one model supports is shown as a caution and marked **"models disagree"**, instead of a firm red.
 
@@ -107,13 +141,40 @@ Requires Python 3.10+.
 python scripts/dev_server.py
 ```
 
-Open http://localhost:8000. Choose **Sample storm** to try it offline, or **Live forecast** for real data and live road news.
+Open http://localhost:8000. Save a trip to have it watched, or play the **storm demo** (works offline).
+
+The server checks watched trips in the background **only while it is running**. Trips are saved in `.data/store.json`. With the page open, new messages pop up on the page, and as browser notifications if you allow them. To get them on your phone, set up Telegram (below).
 
 Run the tests:
 
 ```bash
 cd backend && python -m unittest discover -s tests -v
 ```
+
+## Telegram: messages on your phone
+
+Messages go to Telegram as well as the page, so they reach you with the page closed. No public web address is needed: the server asks Telegram for new messages to the bot, so it works the same on a laptop and on AWS.
+
+**1. Make a bot (once).** In Telegram, open **@BotFather**, send `/newbot`, and pick a name and a username ending in `bot`. BotFather replies with a token.
+
+**2. Give the server the token.** Locally, copy `.env.example` to `.env` (git ignores it) and put the token after `TELEGRAM_BOT_TOKEN=`. Then restart `scripts/dev_server.py`; it prints `Telegram: on`. On AWS, enter it as the `TelegramBotToken` parameter in `sam deploy --guided`.
+
+**3. Connect.** Save a trip, then tap **Connect Telegram** on the page. Scan the QR code with your phone (or open the link) and press **Start**. The page says "Telegram connected" within a few seconds. **Send a test** checks it.
+
+In the chat, `/status` lists your watched trips and `/stop` disconnects (so does **Disconnect** on the page, or blocking the bot). The storm demo can send its 4 messages to your chat too, each labelled as made-up weather.
+
+How it behaves:
+- Each message is sent once. If Telegram is down, it is retried on every check for up to 3 hours.
+- You only get messages from after you connected, never a backlog.
+- The "we're watching" and "switched trip" notes stay on the page. Everything else goes to Telegram.
+- Connect links work once and expire after 15 minutes. Group chats are ignored.
+- Set `APP_URL` (in `.env`, or as a Lambda environment variable) to add an "Open Barf-o-Meter" link under each message.
+
+Good to know:
+- **One bot per running copy.** If the same token runs on your laptop and on AWS (or has a webhook set), Telegram only lets one of them read messages. The page then shows a warning. Make a second bot for testing.
+- **What's stored:** your Telegram chat id and first name, next to your browser id. Disconnecting deletes them.
+- **The token on AWS** is a NoEcho parameter, but Lambda shows environment variables to anyone with console access to the function. For a shared account, put it in Secrets Manager instead.
+- The tests use a fake bot, so they never call Telegram: `backend/tests/test_telegram.py`.
 
 ## Deploy to AWS
 
@@ -127,8 +188,9 @@ sam build
 sam deploy --guided
 ```
 
-- Choose a region (for example `ap-south-1`, Mumbai). For `BedrockModelId`, paste a model or inference-profile ID you have access to in that region, or leave it empty to use the keyword parser.
+- Choose a region (for example `ap-south-1`, Mumbai). For `BedrockModelId`, paste a model or inference-profile ID you have access to in that region, or leave it empty to use the keyword parser. For `TelegramBotToken`, paste your bot's token, or leave it empty to turn Telegram off.
 - Copy the `ApiUrl` output into `frontend/config.js` as `window.BARF_API`.
+- The trip checker starts on its own (EventBridge, every 5 minutes).
 - Host the `frontend/` folder with **Amplify Hosting** (manual deploy or connect this repo).
 
 ## Project structure
@@ -143,17 +205,24 @@ backend/barf/
   hazards.py      the hazard rules and thresholds
   advisories.py   advisory parsing (Bedrock + keyword fallback), report fading
   assess.py       arrival times, ratings, best-departure search, warning cards, packing list
-  api.py          HTTP API (Lambda handler)
+  watch.py        watched trips: what changed since you were told, and whether it's worth a message
+  demo.py         the storm demo: made-up forecasts and headlines through the real alert logic
+  telegram.py     Telegram: connecting a chat, answering /status and /stop, sending each alert once
+  api.py          HTTP API (Lambda handler) and the timer entry point for the trip checker
   store.py        DynamoDB on AWS, JSON file locally
   routes/         6 roads with real shape, elevations and tunnels (built by scripts/build_route.py)
-backend/tests/    unit tests
+backend/tests/    unit tests (test_watch.py: the alert rules; test_telegram.py: Telegram with a fake bot)
 frontend/         web app (Leaflet map)
-scripts/dev_server.py   local server
+scripts/dev_server.py   local server, which also checks watched trips in the background
 scripts/build_route.py  rebuilds a route's road shape (OSRM) and elevations (Open-Meteo)
 template.yaml     AWS SAM template
 ```
 
 ## Known limitations (honest list)
+- **Phone messages need Telegram.** Without it, messages only show on the web page (a pop-up and, if allowed, a browser notification). SMS is not built yet.
+- **Run locally, trips are only watched while the server is running** (and the laptop is awake). The page warns when a trip hasn't been checked for 90 minutes. Deployed to AWS, the checker runs around the clock.
+- **No accounts.** Your trips are tied to a random id in this browser: clear the browser's storage and you lose them.
+- **Free weather limits:** each check of a 70 km road is about 25 Open-Meteo calls. With sharing and the 50-minute cache, that's roughly a dozen different roads watched around the clock on the free tier.
 - **The road shape is real, the hazard flags are not (yet).** All 6 roads follow OpenStreetMap, with road km and elevations from a 90 m terrain model and tunnels found automatically. Some towns that the highway bypasses (Chenani, Ramban, Anantnag) are placed at the nearest point on the highway. The `shaded` and `avalanche_prone` flags are **demo assumptions**, not official data.
 - **Road news is read from headlines, not official feeds.** It can miss a closure or misread a headline, so every item links to its article and expires after 24 hours. Google News may rate-limit busy servers; the app then keeps the last headlines it had.
 - **Thresholds are starting points**, to be tuned by backtesting real storm days, not a validated safety standard.
@@ -171,9 +240,13 @@ template.yaml     AWS SAM template
 - [x] Real road geometry, distances and road elevations
 - [x] 6 roads, any from → to trip, 8 vehicle types
 - [x] Automatic road status from news headlines
-- [ ] Backtest on a real past storm day
-- [ ] Hindi verdicts via Bedrock
-- [ ] Saved trips with EventBridge re-checks and SNS alerts
+- [x] Saved trips, re-checked every 30 minutes (EventBridge on AWS, a background thread locally)
+- [x] Messages only when the answer changes: bad news at once, good news once it holds
+- [x] Storm demo through the real alert logic
+- [x] Messages to your phone on Telegram
+- [ ] SMS for people without Telegram
+- [ ] Backtest on more real past storm days
+- [ ] Hindi messages via Bedrock
 
 ---
 
