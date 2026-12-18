@@ -13,6 +13,8 @@ THRESHOLDS = {
     "visibility_m": (1000, 200),          # yellow below 1000 m, red below 200 m
     "blowing_snow_gust_kmh": 40,
     "black_ice_temp_c": 0.5,
+    "melt_day_temp_c": 3.0,               # a day this warm melts snow beside the road
+    "melt_depth_drop_m": 0.01,            # or the snow on the ground shrank by 1 cm in 24 h
     # only on avalanche-prone stretches: yellow from 15 cm in 48 h, red from 30 cm in 24 h
     "avalanche_48h_yellow_cm": 15,
     "avalanche_24h_red_cm": 30,
@@ -86,31 +88,34 @@ def assess_stretch(stretch, series, i, vehicle="hatchback"):
             msg += f" (freezing level {fl:,.0f} m is below the road at ~{elev:,.0f} m, so it falls as snow)"
         hazards.append(_hazard("snow", "red" if s6 >= r else "yellow", msg + ".", snow_cm=round(s6, 1)))
 
-    # 2. Black ice: moisture on the road + temperature at or below freezing (+ shade makes it worse)
+    # 2. Black ice: water on the road that freezes.
+    #    Water comes from rain, or from snow that really melted: the snow on the ground shrank
+    #    on a day above freezing, or the day got clearly warm (>= 3 °C). Snow merely lying
+    #    around on a sub-zero day, or snow falling (that's the fresh-snow hazard), is not enough.
+    #    A cold, damp night alone (frost) is a caution, never red, except on two wheels / heavy vehicles.
     if temp is not None and temp <= THRESHOLDS["black_ice_temp_c"]:
         rain12 = sum(_window(series, "rain", i, 12))
-        precip12 = sum(_window(series, "precipitation", i, 12))
-        depth = _val(series, "snow_depth", i) or 0
-        max_t12 = max(_window(series, "temperature_2m", i, 12) or [temp])
-        melt = depth > 0.01 and max_t12 > 1
-        moisture = rain12 > 0.1 or precip12 > 0.1 or melt
+        depths = _window(series, "snow_depth", i, 24)
+        depth = depths[-1] if depths else 0
+        # Look back a full day: water from yesterday afternoon's melt stays frozen until the sun is back.
+        max_t24 = max(_window(series, "temperature_2m", i, 24) or [temp])
+        shrank = bool(depths) and max(depths) - depth >= THRESHOLDS["melt_depth_drop_m"]
+        melt = depth > 0.01 and (max_t24 >= THRESHOLDS["melt_day_temp_c"] or (shrank and max_t24 > 0))
+        moisture = rain12 > 0.1 or melt
         near_saturation = dew is not None and (temp - dew) <= 1.0
         if moisture or near_saturation:
             level = "red" if (moisture and temp <= -1) else "yellow"
             why = []
             if melt:
-                why.append("snow melted earlier and is refreezing")
+                why.append("snow melted in the day and is refreezing")
             if rain12 > 0.1:
                 why.append("rain in the last 12 h")
             if near_saturation and not why:
                 why.append("air is almost saturated (frost)")
-            if stretch.shaded:
-                why.append("shaded stretch, ice lasts longer")
-                level = "red"
             if v["ice"] == "worse":
                 level = "red"
                 why.append("very hard to control on ice for your vehicle")
-            elif v["ice"] == "chains" and level == "red" and not stretch.shaded:
+            elif v["ice"] == "chains" and level == "red":
                 level = "yellow"
                 why.append("chains help")
             hazards.append(_hazard("black_ice", level,

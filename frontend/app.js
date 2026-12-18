@@ -565,6 +565,7 @@ function renderVerdict(r) {
   ].map(([i, b, s]) => `<div class="stat">${ic(i)}<div><b>${esc(b)}</b><span>${esc(s)}</span></div></div>`).join("");
   $("verdict-source").innerHTML = ic("info") + esc(
     `Data: ${r.data_source}` + (r.data_mode === "forecast" ? ` · ${plural(r.news_used, "road news item")} used` : "") +
+    (r.uncertain_count ? ` · models disagree on ${plural(r.uncertain_count, "warning")}` : "") +
     (r.news_errors && r.news_errors.length ? ` · ${r.news_errors[0]}` : ""));
 }
 
@@ -613,6 +614,7 @@ function issueCard(i, n) {
         <div class="issue-meta">
           <span class="meta-chip">${ic("pin")}${esc(where)} <em>${kmText(i.km_from, i.km_to)}</em></span>
           <span class="meta-chip">${ic("clock")}You're there ${esc(when)}</span>
+          ${i.uncertain_some ? `<span class="meta-chip unsure" title="The weather models don't agree on this, so it's shown as a caution, not a firm red.">${ic("help")}${i.uncertain ? "Models disagree" : "Models disagree on part"}</span>` : ""}
         </div>
         ${i.advice ? `<div class="issue-advice">${ic("bulb")}<span>${esc(i.advice)}</span></div>` : ""}${src}
       </div></article>`;

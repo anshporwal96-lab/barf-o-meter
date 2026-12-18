@@ -258,11 +258,13 @@ def report_weight(report, now):
     return 0.5 ** (age_h / REPORT_HALF_LIFE_H)
 
 
-def report_hazard(route, report, stretch, now):
+def report_hazard(route, report, stretch, now, at=None):
+    """A report's weight is judged at the time you reach the stretch (`at`), not when you check:
+    a "blocked" report from this morning says little about tonight."""
     kms = place_km(route, report["place"])
     if not kms or min(abs(stretch.km_mid - k) for k in kms) > REPORT_RADIUS_KM:
         return None
-    w = report_weight(report, now)
+    w = report_weight(report, max(now, at or now))
     if w < REPORT_MIN_WEIGHT:
         return None
     kind = report.get("kind", "other")

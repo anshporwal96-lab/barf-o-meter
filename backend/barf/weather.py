@@ -6,6 +6,8 @@ Modes:
   sample   - a built-in synthetic storm scenario that works offline (clearly labelled in the UI)
 """
 import json
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,13 +28,22 @@ ARCHIVE_VARS = [
 ]
 CORE_VARS = ["temperature_2m", "precipitation", "snowfall", "wind_speed_10m"]
 
+# Live forecasts average three global models. One model alone is often several degrees off in
+# Himalayan valleys (tested against IMD minimums in Dec 2026); the average was much closer,
+# and how far the models disagree tells us how much to trust a warning.
+MODELS = ["ecmwf_ifs025", "gfs_seamless", "icon_seamless"]
+MODEL_NAMES = {"ecmwf_ifs025": "ECMWF", "gfs_seamless": "GFS", "icon_seamless": "ICON"}
+
 
 class WeatherError(Exception):
     pass
 
 
-def _get(url, params, timeout=25):
-    full = url + "?" + urllib.parse.urlencode(params)
+CACHE_SECONDS = 20 * 60    # forecasts update hourly; changing vehicle or time shouldn't refetch
+_cache, _cache_lock = {}, threading.Lock()
+
+
+def _get_once(full, timeout):
     req = urllib.request.Request(full, headers={"User-Agent": "barf-o-meter/0.1"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -46,6 +57,26 @@ def _get(url, params, timeout=25):
         raise WeatherError(f"Could not reach the weather service: {e.reason}") from e
     if isinstance(data, dict) and data.get("error"):
         raise WeatherError(data.get("reason", "Weather service error"))
+    return data
+
+
+def _get(url, params, timeout=25):
+    full = url + "?" + urllib.parse.urlencode(params)
+    with _cache_lock:
+        hit = _cache.get(full)
+        if hit and time.time() - hit[0] < CACHE_SECONDS:
+            return hit[1]
+    try:
+        data = _get_once(full, timeout)
+    except WeatherError as e:
+        if "limit" in str(e).lower():
+            raise
+        time.sleep(1.5)            # one retry for a busy moment at the weather service
+        data = _get_once(full, timeout)
+    with _cache_lock:
+        if len(_cache) > 60:
+            _cache.pop(min(_cache, key=lambda k: _cache[k][0]))
+        _cache[full] = (time.time(), data)
     return data
 
 
@@ -73,6 +104,42 @@ def _to_series(item):
     return series
 
 
+def _mean(values):
+    vals = [v for v in values if v is not None]
+    return round(sum(vals) / len(vals), 2) if vals else None
+
+
+def _to_blended_series(item, models):
+    """One series averaged over the models, plus each model's own series under "models"."""
+    hourly = item.get("hourly", {})
+    times = hourly.get("time", [])
+    n = len(times)
+    per_model = {}
+    for m in models:
+        s = {"time": times, "elevation": item.get("elevation")}
+        for v in FORECAST_VARS:
+            arr = hourly.get(f"{v}_{m}")
+            s[v] = arr if arr and any(x is not None for x in arr) else [None] * n
+        if any(x is not None for x in s["temperature_2m"]):
+            per_model[m] = s
+    if not per_model:
+        raise WeatherError("No model returned data")
+    blended = {"time": times, "elevation": item.get("elevation"), "models": per_model}
+    for v in FORECAST_VARS:
+        cols = [s[v] for s in per_model.values()]
+        blended[v] = [_mean(c[k] for c in cols) for k in range(n)]
+    return blended
+
+
+def describe(series_list, mode):
+    """Human label for where the weather came from."""
+    models = series_list[0].get("models") if series_list else None
+    if mode == "forecast" and models:
+        names = [MODEL_NAMES.get(m, m) for m in models]
+        return "Live forecast: average of " + (", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]) + " (Open-Meteo)"
+    return None
+
+
 def fetch(points, mode="forecast", day=None):
     """Return one hourly series per point (same order as `points`).
 
@@ -81,6 +148,13 @@ def fetch(points, mode="forecast", day=None):
     if mode == "forecast":
         url, variables = FORECAST_URL, FORECAST_VARS
         extra = {"past_days": 3, "forecast_days": 3}
+        try:
+            items = _request(url, points, variables, {**extra, "models": ",".join(MODELS)})
+            return [_to_blended_series(it, MODELS) for it in items]
+        except WeatherError as e:
+            if "limit" in str(e).lower():
+                raise
+            # Fall back to Open-Meteo's single default model below.
     elif mode == "replay":
         if day is None:
             raise WeatherError("Pick a date to replay")

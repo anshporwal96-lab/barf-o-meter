@@ -105,7 +105,7 @@ def assess(body):
     advisories = [(a, r) for a, r in advisories if r]
     result = verdict(trip, stretches, wx, departure, vehicle, advisories, reports, now)
     return {**result, "trip": _trip_payload(trip, stretches), "vehicle": vehicle,
-            "data_source": DATA_LABELS[mode], "data_mode": mode,
+            "data_source": weather.describe(wx, mode) or DATA_LABELS[mode], "data_mode": mode,
             "news_used": sum(1 for a, _ in advisories if a.get("source") == "news"),
             "news_errors": news_info["errors"] if news_info else []}
 

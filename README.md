@@ -91,11 +91,13 @@ Planned: **EventBridge** (scheduled re-checks of saved trips) and **SNS** (alert
 
 | Mode | What it uses | When to use |
 |---|---|---|
-| **Live forecast** | Open-Meteo forecast, including the last 3 days for look-back rules | Real trips |
+| **Live forecast** | Average of three models (ECMWF, GFS, ICON) via Open-Meteo, including the last 3 days for look-back rules | Real trips |
 | **Replay a past day** | Open-Meteo historical archive | Backtesting: replay a day when roads really closed |
 | **Sample storm** | A **synthetic** storm built into the code, clearly labelled in the UI | Offline demos and tests |
 
-All weather for the whole route is fetched in **one request** to keep within Open-Meteo's free daily limits. Each stretch sends its **road elevation**, so the forecast is for the road, not for the model's average terrain around it.
+All weather for the whole route is fetched in **one request** and cached for 20 minutes, to keep within Open-Meteo's free daily limits. Each stretch sends its **road elevation**, so the forecast is for the road, not for the model's average terrain around it.
+
+**Why three models?** In Dec 2026 we compared live results with minimum temperatures that IMD measured (as reported in the news). Open-Meteo's single default model ran 3–8 °C too cold in these valleys (Srinagar −8.4 °C forecast vs about 0 °C measured); the average of ECMWF, GFS and ICON was within about 2 °C. Every weather warning is also checked against each model on its own: a red that only one model supports is shown as a caution and marked **"models disagree"**, instead of a firm red.
 
 ## Run it on your laptop (no AWS account needed)
 
@@ -136,7 +138,7 @@ backend/barf/
   route.py        roads, trips between any two towns (joining roads), ~3 km stretches
   vehicles.py     vehicle types: snow / wind limits, speed, ice handling, tips
   news.py         automatic road status from news headlines (Google News RSS)
-  weather.py      Open-Meteo forecast / archive, one batched request
+  weather.py      Open-Meteo forecast / archive: 3-model average, one batched, cached request
   samples.py      synthetic storm for offline demos
   hazards.py      the hazard rules and thresholds
   advisories.py   advisory parsing (Bedrock + keyword fallback), report fading
@@ -155,7 +157,7 @@ template.yaml     AWS SAM template
 - **The road shape is real, the hazard flags are not (yet).** All 6 roads follow OpenStreetMap, with road km and elevations from a 90 m terrain model and tunnels found automatically. Some towns that the highway bypasses (Chenani, Ramban, Anantnag) are placed at the nearest point on the highway. The `shaded` and `avalanche_prone` flags are **demo assumptions**, not official data.
 - **Road news is read from headlines, not official feeds.** It can miss a closure or misread a headline, so every item links to its article and expires after 24 hours. Google News may rate-limit busy servers; the app then keeps the last headlines it had.
 - **Thresholds are starting points**, to be tuned by backtesting real storm days, not a validated safety standard.
-- **Mountain forecasts are coarse.** Model grids are kilometres wide, so valleys can differ.
+- **Mountain forecasts are coarse.** Model grids are kilometres wide, so valleys can differ. Averaging three models helps, but snowfall still comes from the models' coarse grids rather than the road's own height.
 - **No official road-closure API exists**, so official notices are pasted in by hand; news headlines fill the gap automatically.
 - Times are treated as **Indian Standard Time**.
 

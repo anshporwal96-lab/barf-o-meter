@@ -237,3 +237,81 @@ class ApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AccuracyTests(unittest.TestCase):
+    """The fixes from comparing live results with measured temperatures (Dec 2026)."""
+
+    def test_a_report_fades_by_the_time_you_get_there(self):
+        from barf.advisories import report_hazard
+        trip = load_route()
+        st = [s for s in build_stretches(trip) if s.from_place == "Manali"][0]
+        rep = {"place": "Manali", "kind": "blocked", "created_at": "2026-12-20T07:00:00"}
+        now = datetime(2026, 12, 20, 7, 30)
+        self.assertEqual(report_hazard(trip, rep, st, now, at=now)["level"], "red")
+        self.assertIsNone(report_hazard(trip, rep, st, now, at=datetime(2026, 12, 20, 19, 0)))
+
+    def test_forecast_is_the_average_of_the_models(self):
+        from barf.weather import _to_blended_series, describe
+        item = {"elevation": 2000, "hourly": {
+            "time": ["2026-12-20T00:00", "2026-12-20T01:00"],
+            "temperature_2m_a": [-6.0, -4.0], "temperature_2m_b": [-2.0, None], "temperature_2m_c": [-1.0, -2.0],
+            "visibility_b": [300, 300]}}
+        s = _to_blended_series(item, ["a", "b", "c"])
+        self.assertEqual(s["temperature_2m"], [-3.0, -3.0])
+        self.assertEqual(s["visibility"], [300, 300])      # only one model has it
+        self.assertEqual(set(s["models"]), {"a", "b", "c"})
+        self.assertIn("average of", describe([{"models": {"ecmwf_ifs025": {}, "gfs_seamless": {}}}], "forecast"))
+
+    def _models(self, **per_model_snow):
+        """A blended series whose models differ only in snowfall."""
+        base = dict(temperature_2m=[-2] * 50, dew_point_2m=[-8] * 50, rain=[0] * 50, precipitation=[0] * 50,
+                    snow_depth=[0] * 50)
+        models = {m: series(**base, snowfall=[v] * 50) for m, v in per_model_snow.items()}
+        mean = sum(per_model_snow.values()) / len(per_model_snow)
+        blended = series(**base, snowfall=[mean] * 50)
+        blended["models"] = models
+        return blended
+
+    def test_a_red_that_one_model_alone_shows_becomes_an_uncertain_caution(self):
+        from barf.assess import weather_hazards
+        # one model: 3 cm/h of snow; the others: none. The average (1 cm/h = 6 cm in 6 h) is "red" for a hatchback.
+        found = weather_hazards(stretch(), self._models(a=3.0, b=0.0, c=0.0), 30, vehicles.get("hatchback"))
+        snow = [h for h in found if h["type"] == "snow"][0]
+        self.assertEqual(snow["level"], "yellow")
+        self.assertTrue(snow["uncertain"])
+        self.assertIn("1 of 3", snow["message"])
+
+    def test_a_red_that_the_models_agree_on_stays_red(self):
+        from barf.assess import weather_hazards
+        found = weather_hazards(stretch(), self._models(a=1.5, b=1.2, c=1.0), 30, vehicles.get("hatchback"))
+        snow = [h for h in found if h["type"] == "snow"][0]
+        self.assertEqual(snow["level"], "red")
+        self.assertFalse(snow.get("uncertain"))
+
+    def test_visibility_from_a_single_model_is_only_a_caution(self):
+        from barf.assess import weather_hazards
+        base = dict(temperature_2m=[5] * 50, snowfall=[0] * 50)
+        models = {"a": series(**base, visibility=[150] * 50), "b": series(**base), "c": series(**base)}
+        blended = series(**base, visibility=[150] * 50)
+        blended["models"] = models
+        vis = [h for h in weather_hazards(stretch(), blended, 30, vehicles.get("hatchback")) if h["type"] == "visibility"][0]
+        self.assertEqual((vis["level"], vis["uncertain"]), ("yellow", True))
+
+    def test_lying_snow_on_a_freezing_day_is_not_black_ice(self):
+        # Keylong-style: snow on the ground, the day never gets above -5 °C, dry air. No melt, no rain: no ice.
+        s = series(temperature_2m=[-5] * 25 + [-12] * 25, dew_point_2m=[-20] * 50, rain=[0] * 50,
+                   precipitation=[0] * 50, snowfall=[0] * 50, snow_depth=[0.4] * 50)
+        self.assertFalse([h for h in hz.assess_stretch(stretch(), s, 30, "hatchback") if h["type"] == "black_ice"])
+
+    def test_a_warm_day_then_a_hard_freeze_is_black_ice(self):
+        s = series(temperature_2m=[5] * 25 + [-4] * 25, dew_point_2m=[-12] * 50, rain=[0] * 50,
+                   precipitation=[0] * 50, snowfall=[0] * 50, snow_depth=[0.3] * 50)
+        ice = [h for h in hz.assess_stretch(stretch(), s, 30, "hatchback") if h["type"] == "black_ice"][0]
+        self.assertEqual(ice["level"], "red")
+
+    def test_shade_guesses_no_longer_turn_frost_red(self):
+        s = series(temperature_2m=[-8] * 50, dew_point_2m=[-8.5] * 50, rain=[0] * 50,
+                   precipitation=[0] * 50, snowfall=[0] * 50, snow_depth=[0] * 50)
+        ice = [h for h in hz.assess_stretch(stretch(shaded=True), s, 30, "hatchback") if h["type"] == "black_ice"][0]
+        self.assertEqual(ice["level"], "yellow")

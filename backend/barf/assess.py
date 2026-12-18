@@ -52,6 +52,40 @@ def etas(stretches, departure, vehicle):
     return out
 
 
+WEATHER_TYPES = {"snow", "black_ice", "visibility", "whiteout", "wind", "avalanche", "cold"}
+NEEDS = {"visibility": "visibility"}   # the input a model must have to judge this hazard
+
+
+def weather_hazards(stretch, series, i, vehicle):
+    """Hazards from the averaged forecast, checked against each model on its own.
+
+    A red warning that only one model (or none) supports on its own is shown as a caution,
+    marked uncertain, instead of a firm red. So is a red that only one model can forecast at all
+    (visibility comes from GFS alone).
+    """
+    found = hz.assess_stretch(stretch, series, i, vehicle)
+    models = series.get("models")
+    if not models or i is None or stretch.tunnel:
+        return found
+    per_model = {m: {h["type"]: h["level"] for h in hz.assess_stretch(stretch, ms, i, vehicle)}
+                 for m, ms in models.items()}
+    for h in found:
+        if h["type"] not in WEATHER_TYPES:
+            continue
+        need = NEEDS.get(h["type"], "temperature_2m")
+        able = [m for m, ms in models.items() if 0 <= i < len(ms[need]) and ms[need][i] is not None]
+        agree = [m for m in able if LEVEL_RANK[per_model[m].get(h["type"], "green")] >= LEVEL_RANK[h["level"]]]
+        h["data"]["models_agree"], h["data"]["models_total"] = len(agree), len(able)
+        weak = len(able) < 2 or len(agree) * 2 <= len(able)
+        if weak:
+            h["uncertain"] = True
+            h["message"] += (f" Only {len(agree)} of {len(able)} weather models show this."
+                             if len(able) > 1 else " Only one weather model forecasts this.")
+            if h["level"] == "red":
+                h["level"] = "yellow"
+    return found
+
+
 def assess_trip(route, stretches, weather, departure, vehicle, advisories=(), reports=(), now=None):
     """Rate every stretch for one departure time.
 
@@ -62,7 +96,7 @@ def assess_trip(route, stretches, weather, departure, vehicle, advisories=(), re
     for s, series, eta in zip(stretches, weather, etas(stretches, departure, vehicle)):
         key = eta.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:00")
         i = _time_index(series).get(key)
-        found = hz.assess_stretch(s, series, i, vehicle)
+        found = weather_hazards(s, series, i, vehicle)
         newest_news = None
         for adv, ranges in advisories:
             if not advisory_applies(ranges, s, eta, adv):
@@ -75,7 +109,7 @@ def assess_trip(route, stretches, weather, departure, vehicle, advisories=(), re
         if newest_news:
             found.append(advisory_hazard(newest_news, vehicle))
         for rep in reports:
-            h = report_hazard(route, rep, s, now)
+            h = report_hazard(route, rep, s, now, at=eta)
             if h:
                 found.append(h)
         rating = hz.worst(h["level"] for h in found)
@@ -179,6 +213,8 @@ def group_issues(results, vehicle):
                 "advice": VEHICLE_ADVICE.get((kind, vehicle["id"]), advice),
                 "source": data.get("source"), "link": data.get("link"), "publisher": data.get("publisher"),
                 "published": data.get("published"),
+                "uncertain": all(h.get("uncertain") for h in hs),
+                "uncertain_some": any(h.get("uncertain") for h in hs),
             })
     issues.sort(key=lambda x: (-LEVEL_RANK[x["level"]], x["km_from"]))
     return issues
@@ -256,5 +292,6 @@ def verdict(route, stretches, weather, departure, vehicle, advisories=(), report
         "departure_options": options,
         "stats": _stats(results, vehicle),
         "pack": _pack_list(results, issues, vehicle),
+        "uncertain_count": sum(1 for i in issues if i["uncertain_some"]),
         "stretches": results,
     }

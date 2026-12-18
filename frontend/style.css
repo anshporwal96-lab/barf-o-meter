@@ -345,6 +345,8 @@ select {
 }
 .meta-chip .ic { width: 14px; height: 14px; color: var(--accent); }
 .meta-chip em { font-style: normal; color: var(--muted); }
+.meta-chip.unsure { background: #f3efff; border-color: #ddd3fb; color: #5b3fb0; cursor: help; }
+.meta-chip.unsure .ic { color: #7c5cd6; }
 .issue-advice {
   margin-top: 10px; display: flex; gap: 9px; align-items: flex-start; padding: 10px 12px; border-radius: 12px;
   background: #f2f8fd; color: #17385a; font-size: 0.88rem;
