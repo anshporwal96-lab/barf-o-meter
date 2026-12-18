@@ -3,6 +3,8 @@
 **Save your trip once. We'll watch the road.** Barf-o-Meter keeps checking snow, ice and closures on *your* road through the Indian Himalayas, and tells you only when your plan needs to change.
 
 > Built for **Winter Hacks** (WeMakeDevs × AWS Builder Center, Bharat Builds Tour).
+>
+> **Team:** [anshporwal96-lab](https://github.com/anshporwal96-lab) and [srishtivma](https://github.com/srishtivma).
 
 ![Barf-o-Meter screenshot](docs/screenshot.png)
 
