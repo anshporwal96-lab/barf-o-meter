@@ -81,6 +81,8 @@ def load_corridor(cid):
             "id": cid, "name": raw["name"], "region": raw.get("region", ""),
             "note": raw.get("note", ""), "source": raw.get("source", ""),
             "road_names": raw.get("road_names", []), "aliases": raw.get("aliases", {}),
+            # longer highways this road is only part of, and places nearby that are not on it
+            "through_names": raw.get("through_names", []), "elsewhere": raw.get("elsewhere", []),
             "news_query": raw.get("news_query", ""),
             "waypoints": [{k: w[k] for k in ("name", "lat", "lon", "km", "elev")} for w in wps],
             "tunnels": raw.get("tunnels", []),
@@ -180,7 +182,7 @@ def plan_trip(frm=DEFAULT_FROM, to=DEFAULT_TO):
 def _assemble(frm, to, legs):
     trip = {"id": f"{frm}→{to}", "name": f"{frm} → {to}", "from": frm, "to": to,
             "waypoints": [], "tunnels": [], "zones": [], "path": [], "pieces": [],
-            "corridors": [], "aliases": {}, "road_names": []}
+            "corridors": [], "aliases": {}, "road_names": [], "through_names": [], "elsewhere": []}
     offset = 0.0
     for cid, a, b in legs:
         c = load_corridor(cid)
@@ -219,6 +221,8 @@ def _assemble(frm, to, legs):
         trip["corridors"].append(cid)
         trip["aliases"].update(c["aliases"])
         trip["road_names"] += c["road_names"]
+        trip["through_names"] += c["through_names"]
+        trip["elsewhere"] += c["elsewhere"]
         offset += length
 
     for key in ("waypoints", "tunnels", "zones"):

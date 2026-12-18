@@ -15,6 +15,13 @@ THRESHOLDS = {
     "black_ice_temp_c": 0.5,
     "melt_day_temp_c": 3.0,               # a day this warm melts snow beside the road
     "melt_depth_drop_m": 0.01,            # or the snow on the ground shrank by 1 cm in 24 h
+    # Models often call wet snow "rain" just above freezing (28 Dec 2024: Srinagar got 20 mm of snow,
+    # forecast as rain at 1-2 °C). At or below this road temperature, rain counts as snow too.
+    "rain_as_snow_c": 1.0,
+    # Roads stay shut or one-lane for a day or two after heavy snow while they are cleared
+    # (Jammu-Srinagar, 24-26 Jan 2026). Three winters: 12 of 15 closure days had 10+ cm in the 72 h before.
+    "snowed_in_72h_cm": 10,
+    "snowed_in_48h_red_cm": 30,
     # only on avalanche-prone stretches: yellow from 15 cm in 48 h, red from 30 cm in 24 h
     "avalanche_48h_yellow_cm": 15,
     "avalanche_24h_red_cm": 30,
@@ -48,13 +55,18 @@ def wind_chill(temp_c, wind_kmh):
 
 
 def _snowfall_window(series, i, hours):
-    snow = _window(series, "snowfall", i, hours)
-    if snow:
-        return sum(snow)
-    # Fallback when a data source has no snowfall field: precipitation at <= 1 °C counts as snow.
-    precip = (series.get("precipitation") or [])[max(0, i - hours + 1): i + 1]
-    temps = (series.get("temperature_2m") or [])[max(0, i - hours + 1): i + 1]
-    return sum(p * 0.7 for p, t in zip(precip, temps) if p and t is not None and t <= 1)
+    """cm of snow in the `hours` hours ending at i, counting rain on a road at <= rain_as_snow_c as snow."""
+    lo = max(0, i - hours + 1)
+    temps = (series.get("temperature_2m") or [])[lo: i + 1]
+    snow = (series.get("snowfall") or [])[lo: i + 1]
+    if any(x is not None for x in snow):
+        rain = (series.get("rain") or [])[lo: i + 1]
+        cold_rain = sum(r * 0.7 for r, t in zip(rain, temps)
+                        if r and t is not None and t <= THRESHOLDS["rain_as_snow_c"])
+        return sum(x for x in snow if x) + cold_rain
+    # A data source with no snowfall field: all precipitation on a cold road counts as snow.
+    precip = (series.get("precipitation") or [])[lo: i + 1]
+    return sum(p * 0.7 for p, t in zip(precip, temps) if p and t is not None and t <= THRESHOLDS["rain_as_snow_c"])
 
 
 def _profile(vehicle):
@@ -87,6 +99,16 @@ def assess_stretch(stretch, series, i, vehicle="hatchback"):
         if fl is not None and fl < elev:
             msg += f" (freezing level {fl:,.0f} m is below the road at ~{elev:,.0f} m, so it falls as snow)"
         hazards.append(_hazard("snow", "red" if s6 >= r else "yellow", msg + ".", snow_cm=round(s6, 1)))
+
+    # 1b. Heavy snow in the last three days: the road may still be shut, or one lane / 4×4 only, while it is cleared.
+    s72 = _snowfall_window(series, i, 72)
+    if s72 >= THRESHOLDS["snowed_in_72h_cm"]:
+        s48 = _snowfall_window(series, i, 48)
+        red = s48 >= THRESHOLDS["snowed_in_48h_red_cm"] and not v["four_wd"]   # 4×4s are usually let through first
+        hazards.append(_hazard("snowed_in", "red" if red else "yellow",
+                               f"{s72:.0f} cm of snow fell here in the last 3 days ({s48:.0f} cm in 2 days). "
+                               "The road may still be closed, or open to one lane or 4×4 only, while it is cleared.",
+                               snow72_cm=round(s72), snow48_cm=round(s48)))
 
     # 2. Black ice: water on the road that freezes.
     #    Water comes from rain, or from snow that really melted: the snow on the ground shrank

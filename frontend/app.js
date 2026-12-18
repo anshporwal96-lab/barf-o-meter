@@ -101,7 +101,7 @@ function ic(name, cls = "") {
   return `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.alert}</svg>`;
 }
 const HAZARD_IC = {
-  snow: "snow", black_ice: "ice", visibility: "fog", whiteout: "blizzard", wind: "wind", avalanche: "avalanche",
+  snow: "snow", snowed_in: "ban", black_ice: "ice", visibility: "fog", whiteout: "blizzard", wind: "wind", avalanche: "avalanche",
   cold: "cold", official: "shield", news: "news", report: "users", data: "help", tunnel: "tunnel",
 };
 const PACK_IC = {

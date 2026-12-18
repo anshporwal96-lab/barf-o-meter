@@ -22,8 +22,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import timedelta, timezone
 
-from .advisories import locate, ranges_on_trip
-from .route import load_corridor
+from .advisories import classify, locate, names_somewhere_else, not_about_road, ranges_on_trip
+from .route import all_corridors, load_corridor
 
 FEED_URL = "https://news.google.com/rss/search"
 CACHE_MINUTES = 30
@@ -84,13 +84,20 @@ def read_headline(title, corridors):
     "Landslide blocks Lahaul-Pangi link; Keylong freezes" is two stories: neither says our road is blocked.
     "Keylong shivers, 150 roads closed in Himachal" names Keylong and closures in different clauses:
     only a clear closed / open / 4×4 status may span clauses ("Atal Tunnel: road closed after snowfall").
+    Clauses about a gondola, a train or a village are skipped, and so is a status about another road.
     """
     for story in STORY_SPLIT.split(title):
-        for clause in CLAUSE_SPLIT.split(story):
+        clauses = [c for c in CLAUSE_SPLIT.split(story) if c and not not_about_road(c)]
+        for clause in clauses:
             found = locate(clause, corridors=corridors, news=True)
             if found["status"] and found["spans"]:
                 return found
-        found = locate(story, corridors=corridors, news=True)
+        # The status may sit in a clause with no place ("Atal Tunnel: road closed"), but not in one that
+        # names somewhere else ("Rohtang Pass closed, Solang Nala busy", "Kishtwar-Sinthan road shut").
+        said = [c for c in clauses if classify(c, news=True) in ("closed", "open", "4x4_only")]
+        if not said or any(names_somewhere_else(c, all_corridors()) for c in said):
+            continue
+        found = locate(", ".join(clauses), corridors=corridors, news=True)
         if found["status"] in ("closed", "open", "4x4_only") and found["spans"]:
             return found
     return None

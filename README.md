@@ -133,6 +133,28 @@ All weather for a route is fetched in **one request**, and trips on the same roa
 
 **Why three models?** In Dec 2026 we compared live results with minimum temperatures that IMD measured (as reported in the news). Open-Meteo's single default model ran 3–8 °C too cold in these valleys (Srinagar −8.4 °C forecast vs about 0 °C measured); the average of ECMWF, GFS and ICON was within about 2 °C. Every weather warning is also checked against each model on its own: a red that only one model supports is shown as a caution and marked **"models disagree"**, instead of a firm red.
 
+## How accurate is it? (checked over three winters)
+
+We replayed the app over winters 2024-25, 2025-26 and December 2026 (all three models are archived from 2024):
+archived forecasts from Open-Meteo, IMD station readings (via OGIMET) and road headlines (Google News).
+The scripts are in `scripts/backtest/`; anyone can re-run them.
+
+| What | Before the fixes | Now |
+|---|---|---|
+| Overnight low, forecast a day ahead, Dec 2026 (144 station-days) | off by 2.4 °C on average | **1.7 °C** |
+| Days a station reported snow that the app saw coming (62 days) | 42 | **47** (false alarms 7 → 13) |
+| Days the news reported one of our roads closed (16) | 8 red, 3 caution, **5 shown clear** | **10 red, 5 caution, 1 clear** |
+| Quiet days (no road news) with red at 08:00, all roads | 7% | 8% |
+
+What changed, and why:
+
+- **Per-town temperature corrections.** Every model was 4-6 °C too cold at Shimla and 4 °C too warm at night in Bhuntar's valley, the same way in both past winters. `backend/barf/calibration.json` holds each model's error at 6 stations; roads within 25 km and about the station's height are corrected (`scripts/backtest/calibrate.py` relearns it).
+- **Wet snow counts as snow.** On 28 Dec 2024 Srinagar got 20 mm of snow that the models called rain at 1-2 °C. Rain on a road at 1 °C or colder now counts as snow.
+- **"May still be snowed in".** The Jammu-Srinagar highway stayed shut 24-26 Jan 2026 after the snow had stopped. Ten cm or more of snow in the last 3 days is now a caution; 30 cm in 2 days is red for 2WD vehicles.
+- **The news reader is stricter.** 18 of 34 "closed" days were wrong: a gondola, ziplines, paragliding, a village closed for rituals, Rohtang Pass (the tunnel bypasses it), and the Srinagar-Leh highway, which closes at Zojila, beyond Sonamarg. Those are now ignored, or shown as "Highway closed further along" instead of closing our road.
+
+Still weak: Manali → Keylong is red at 08:00 on about a third of quiet winter days, nearly all for black ice high up in Lahaul, where no station's readings are public to correct the forecast (the app nearly always finds a safe time later that morning). Snow and road numbers use each model's latest forecast for the hour, the best case; temperatures use the forecast made the day before.
+
 ## Run it on your laptop (no AWS account needed)
 
 Requires Python 3.10+.
@@ -178,20 +200,46 @@ Good to know:
 
 ## Deploy to AWS
 
-Requires the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html) and configured AWS credentials.
+One CloudFormation stack (`template.yaml`) creates everything the backend needs, billed per use; a hackathon demo stays within the free tier:
 
-```bash
-sam build
+- a **DynamoDB** table for watched trips, advisories, reports and Telegram links,
+- **Lambda** `ApiFunction` behind an **API Gateway** HTTP API, for the page,
+- **Lambda** `WatchFunction`, run by **EventBridge** every 5 minutes, which checks watched trips and sends alerts.
+
+The page itself goes on **Amplify Hosting**.
+
+**1. Tools (once).** Install the AWS CLI v2 and the AWS SAM CLI. On Windows:
+
+```powershell
+winget install -e --id Amazon.AWSCLI
 ```
 
-```bash
+```powershell
+winget install -e --id Amazon.SAM-CLI
+```
+
+**2. Sign in (once).** In the AWS console, create an IAM user for deploying (not the root account) with an access key, then run `aws configure` and enter the key, its secret and the region `ap-south-1` (Mumbai, closest to the roads).
+
+**3. Deploy the backend.** The backend uses only Python's standard library (and boto3, which Lambda already has), so there is nothing to build and no Docker needed: `sam deploy` zips `backend/` as it is.
+
+```powershell
 sam deploy --guided
 ```
 
-- Choose a region (for example `ap-south-1`, Mumbai). For `BedrockModelId`, paste a model or inference-profile ID you have access to in that region, or leave it empty to use the keyword parser. For `TelegramBotToken`, paste your bot's token, or leave it empty to turn Telegram off.
-- Copy the `ApiUrl` output into `frontend/config.js` as `window.BARF_API`.
-- The trip checker starts on its own (EventBridge, every 5 minutes).
-- Host the `frontend/` folder with **Amplify Hosting** (manual deploy or connect this repo).
+- Stack name `barf-o-meter`, region `ap-south-1`.
+- `TelegramBotToken`: your bot's token, or leave it empty to turn Telegram off. `BedrockModelId`: a model or inference-profile ID enabled in that region, or empty to use the keyword parser.
+- Answer **y** to letting SAM create IAM roles, **y** to "may not have authorization defined" (the API is public, like the page), and **y** to saving the answers. Later deploys are just `sam deploy`.
+- Copy the `ApiUrl` it prints at the end.
+
+**4. Put the page online.** Zip the page with your API address, then in the Amplify console choose *Create new app → Deploy without Git* and drop the zip in:
+
+```powershell
+python scripts/package_frontend.py https://YOUR-API-ID.execute-api.ap-south-1.amazonaws.com
+```
+
+It writes `dist/barf-o-meter-web.zip` and leaves `frontend/config.js` alone, so the local server keeps working.
+
+**To remove everything:** `sam delete`, and delete the app in Amplify.
 
 ## Project structure
 
@@ -211,10 +259,13 @@ backend/barf/
   api.py          HTTP API (Lambda handler) and the timer entry point for the trip checker
   store.py        DynamoDB on AWS, JSON file locally
   routes/         6 roads with real shape, elevations and tunnels (built by scripts/build_route.py)
+  calibration.json  each weather model's past temperature error at 6 stations (from scripts/backtest/)
 backend/tests/    unit tests (test_watch.py: the alert rules; test_telegram.py: Telegram with a fake bot)
 frontend/         web app (Leaflet map)
 scripts/dev_server.py   local server, which also checks watched trips in the background
 scripts/build_route.py  rebuilds a route's road shape (OSRM) and elevations (Open-Meteo)
+scripts/package_frontend.py  zips the page for Amplify Hosting, pointed at your API
+scripts/backtest/       three-winter check: download stations, forecasts and news; learn corrections; score
 template.yaml     AWS SAM template
 ```
 
@@ -225,7 +276,7 @@ template.yaml     AWS SAM template
 - **Free weather limits:** each check of a 70 km road is about 25 Open-Meteo calls. With sharing and the 50-minute cache, that's roughly a dozen different roads watched around the clock on the free tier.
 - **The road shape is real, the hazard flags are not (yet).** All 6 roads follow OpenStreetMap, with road km and elevations from a 90 m terrain model and tunnels found automatically. Some towns that the highway bypasses (Chenani, Ramban, Anantnag) are placed at the nearest point on the highway. The `shaded` and `avalanche_prone` flags are **demo assumptions**, not official data.
 - **Road news is read from headlines, not official feeds.** It can miss a closure or misread a headline, so every item links to its article and expires after 24 hours. Google News may rate-limit busy servers; the app then keeps the last headlines it had.
-- **Thresholds are starting points**, to be tuned by backtesting real storm days, not a validated safety standard.
+- **Thresholds are starting points**, checked against three winters (see *How accurate is it?*), not a validated safety standard.
 - **Mountain forecasts are coarse.** Model grids are kilometres wide, so valleys can differ. Averaging three models helps, but snowfall still comes from the models' coarse grids rather than the road's own height.
 - **No official road-closure API exists**, so official notices are pasted in by hand; news headlines fill the gap automatically.
 - Times are treated as **Indian Standard Time**.

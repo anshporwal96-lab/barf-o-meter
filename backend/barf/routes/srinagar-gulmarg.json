@@ -3,6 +3,8 @@
   "name": "Srinagar → Gulmarg",
   "region": "Jammu & Kashmir",
   "road_names": ["tangmarg-gulmarg", "gulmarg road", "srinagar-gulmarg"],
+  "through_names": [],
+  "elsewhere": ["gurez", "razdan", "mughal road", "zojila", "kupwara", "machil", "sadhna", "doodhpathri", "yusmarg", "pahalgam"],
   "news_query": "Gulmarg OR Tangmarg",
   "aliases": {},
   "tunnel_names": [],

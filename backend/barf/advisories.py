@@ -22,22 +22,37 @@ REPORT_RADIUS_KM = 3.0
 SINGLE_PLACE_KM = 2.0        # a notice about one place covers this far either side of it
 
 OPEN_RE = re.compile(r"\b(re-?open(?:ed|s|ing)?|restored|resum(?:ed|es|ing)|opened|open|cleared for traffic"
-                     r"|traffic (?:restored|resumes|moving))\b")
-CLOSED_RE = re.compile(r"\b(closed|closure|closes|blocked|blocks|shut|shuts|suspended|halted|cut off|band)\b")
+                     r"|(?:two-way )?traffic (?:restored|resumes|moving|allowed))\b")
+CLOSED_RE = re.compile(r"\b(closed|closure|closes|blocked|blocks|shut|shuts|suspended|halted|cuts? off|band)\b")
 FOURX4_RE = re.compile(r"4\s*[x×]\s*4|four[- ]wheel|\b4wd\b")
-CAUTION_RE = re.compile(r"\b(stranded|stuck|slippery|chains|one-way|advisory|avoid|caution|landslide|avalanche"
-                        r"|snowfall|snowbound|black ice|frozen)\b")
+CAUTION_RE = re.compile(r"\b(stranded|stuck|rescued|evacuated|slippery|chains|one-way|advisory|avoid|caution"
+                        r"|landslide|avalanche|snowfall|snowbound|black ice|frozen)\b")
 MANY_ROADS_RE = re.compile(r"\b\d+\s+roads?\b")
 HIGHWAY_NAME = re.compile(r"\b[a-z]+\s*[-–]\s*[a-z]+\s+(?:national highway|highway|road|link|route|stretch)\b")
 LOCATION_WORDS = re.compile(r"\b(beyond|between|from|near|at|after|till|until|ahead of|on)\b")
+# Closures of things that are not the road: "Gulmarg Gondola closed", "paragliding suspended at Kullu",
+# "Sissu village shuts doors to tourists", "train services halted". Ignored unless the road is named too.
+NOT_ROAD_RE = re.compile(r"\b(gondola|cable car|ropeway|pony|ponies|zip ?lines?|paragliding|ski slopes?|trains?|rail(?:way)?"
+                         r"|flights?|airport|schools?|colleges?|exams?|shops?|markets?|offices?|panchayat|village"
+                         r"|rituals?|police station|infrastructure|hotels?|homestays?|internet|power supply|temples?|shrines?"
+                         r"|waterfalls?|museums?|parks?|gardens?)\b")
+# "Twin tunnels to open in December" is a plan, not today's road.
+FUTURE_OPEN_RE = re.compile(r"\b(?:to|will|set to|expected to|likely to|ready to)\s+(?:be\s+)?(?:re-?)?open")
+ROAD_WORDS_RE = re.compile(r"\b(roads?|highways?|nh[- ]?\d+|tunnel|traffic|vehicles?|route|stretch|pass)\b")
 
 
 def classify(text, news=False):
     """closed / 4x4_only / open / caution, or None when a news headline says nothing about roads."""
     t = text.lower()
-    if FOURX4_RE.search(t) and (re.search(r"\b(only|allowed|except|permitted)\b", t) or not CLOSED_RE.search(t)):
+    allowed = re.search(r"\b(only|allowed|except|permitted|restricted)\b", t)
+    # A news explainer like "Why chains and 4x4 matter" is not a restriction.
+    if FOURX4_RE.search(t) and (allowed or not (news or CLOSED_RE.search(t))):
         return "4x4_only"
-    hits = [(m.start(), s) for s, rx in (("open", OPEN_RE), ("closed", CLOSED_RE)) for m in [rx.search(t)] if m]
+    hits = [(m, s) for s, rx in (("open", OPEN_RE), ("closed", CLOSED_RE)) for m in [rx.search(t)] if m]
+    # "Villagers open homes to stranded tourists" is not a road opening: a bare "open" needs a road word.
+    hits = [(m.start(), s) for m, s in hits
+            if not (news and s == "open" and ((m.group(0) in ("open", "opened") and not ROAD_WORDS_RE.search(t))
+                                              or FUTURE_OPEN_RE.search(t)))]
     if hits:
         status = min(hits)[1]
         if news and status == "closed" and MANY_ROADS_RE.search(t):
@@ -92,6 +107,26 @@ def _names_road(route, text):
     return any(n in t for n in route.get("road_names", []))
 
 
+def _names_through(route, text):
+    """A longer highway this road is only part of, like "Srinagar-Leh highway" for Srinagar -> Sonamarg."""
+    t = text.lower().replace("–", "-")
+    return any(re.search(r"\b" + re.escape(n) + r"\b", t) for n in route.get("through_names", []))
+
+
+def not_about_road(text):
+    """A gondola, train or village closure, with no road in the sentence."""
+    t = text.lower()
+    return bool(NOT_ROAD_RE.search(t)) and not ROAD_WORDS_RE.search(t)
+
+
+def names_somewhere_else(text, corridors):
+    """Names another road ("Kishtwar-Sinthan road") or a place off our roads ("Rohtang Pass", "Zojila")."""
+    t = text.lower().replace("–", "-")
+    if HIGHWAY_NAME.search(t):
+        return True
+    return any(re.search(r"\b" + re.escape(n) + r"\b", t) for c in corridors for n in c.get("elsewhere", []))
+
+
 def _road_section(route, text):
     """'Tangmarg-Gulmarg road' -> both ends, when both are places on this road."""
     for m in HIGHWAY_NAME.finditer(text.lower().replace("–", "-")):
@@ -104,8 +139,10 @@ def _road_section(route, text):
 
 def parse_with_keywords(route, text):
     t = text.lower()
-    # "Manali-Leh highway" names the road, not the closed stretch.
-    t_places = HIGHWAY_NAME.sub(" ", t)
+    # "Manali-Leh highway" names the road, not the closed stretch; "Srinagar-Leh" alone names a highway, not Srinagar.
+    t_places = HIGHWAY_NAME.sub(" ", t.replace("–", "-"))
+    for n in route.get("through_names", []) + route.get("road_names", []):
+        t_places = re.sub(r"\b" + re.escape(n) + r"\b", " ", t_places)
     m = LOCATION_WORDS.search(t_places)
     places = _mentioned_places(route, t_places[m.start():]) if m else []
     if not places:
@@ -176,8 +213,10 @@ def locate(text, corridors=None, model_id=None, news=False):
     corridors = corridors if corridors is not None else all_corridors()
     status = classify(text, news=news)
     out = {"status": status, "places": [], "parser": "keywords", "spans": []}
+    through_only = []     # roads we only know are part of a longer highway that was reported closed
     for c in corridors:
-        if not (_mentioned_places(c, text) or _names_road(c, text)):
+        through = _names_through(c, text)
+        if not (_mentioned_places(c, text) or _names_road(c, text) or through):
             continue
         parsed = None
         if model_id:
@@ -187,9 +226,12 @@ def locate(text, corridors=None, model_id=None, news=False):
                 out["note"] = f"Bedrock unavailable, used keyword parser ({str(e)[:120]})"
         if parsed is None:
             parsed = parse_with_keywords(c, text)
-        spans = _spans(c, parsed, _names_road(c, text), each_place=news and status == "caution")
+        whole = _names_road(c, text) or (through and not parsed["places"])
+        spans = _spans(c, parsed, whole, each_place=news and status == "caution")
         if not spans:
             continue
+        if through and not parsed["places"] and not _names_road(c, text):
+            through_only.append(c["id"])
         out["spans"] += [{"corridor": c["id"], "from_km": round(a, 2), "to_km": round(b, 2),
                           "places": parsed["places"]} for a, b in spans]
         out["places"] += [p for p in parsed["places"] if p not in out["places"]]
@@ -198,6 +240,18 @@ def locate(text, corridors=None, model_id=None, news=False):
             out["reason"] = parsed["reason"]
         if parsed["parser"] == "bedrock" and not news:
             out["status"] = parsed["status"]
+    if through_only and out["status"] in ("closed", "4x4_only"):
+        # "Srinagar-Leh highway closed" is nearly always at Zojila, far beyond Sonamarg; "Manali-Leh highway
+        # closed" beyond Keylong. We can't tell where, so it is a caution, unless the same notice closes
+        # one of our roads by name, in which case the longer highway's mention is dropped.
+        direct = [sp for sp in out["spans"] if sp["corridor"] not in through_only]
+        if direct:
+            out["spans"] = direct
+        else:
+            out["status"] = "caution"
+            out["topic"] = "Highway closed further along"
+            out["further_along"] = True
+            return out
     if out["status"] == "caution":
         out["topic"] = caution_topic(text)
     return out

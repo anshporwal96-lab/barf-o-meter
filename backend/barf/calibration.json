@@ -1,0 +1,97 @@
+{
+ "about": "How far each weather model's temperature was off at weather stations, forecast minus measured, in °C. night = overnight low (17:00-09:00), day = daytime high (09:00-18:00). Learned from forecasts made the day before, winters 2024-25 and 2025-26, against IMD station readings (via OGIMET). A correction is kept only where the average of the three models was off by 1 °C or more, the same way, in every winter. Rebuild with scripts/backtest/calibrate.py.",
+ "towns": [
+  {
+   "name": "Srinagar",
+   "lat": 34.083,
+   "lon": 74.833,
+   "elev": 1587,
+   "days": 150,
+   "day": {
+    "ecmwf_ifs025": -3.3,
+    "gfs_seamless": -0.9,
+    "icon_seamless": -0.7
+   }
+  },
+  {
+   "name": "Qazigund",
+   "lat": 33.59,
+   "lon": 75.08,
+   "elev": 1690,
+   "days": 145,
+   "night": {
+    "ecmwf_ifs025": -1.8,
+    "gfs_seamless": 1.7,
+    "icon_seamless": 5.0
+   },
+   "day": {
+    "ecmwf_ifs025": -4.1,
+    "gfs_seamless": -2.5,
+    "icon_seamless": -0.6
+   }
+  },
+  {
+   "name": "Banihal",
+   "lat": 33.5,
+   "lon": 75.167,
+   "elev": 1630,
+   "days": 148,
+   "day": {
+    "ecmwf_ifs025": -3.9,
+    "gfs_seamless": -5.5,
+    "icon_seamless": -4.5
+   }
+  },
+  {
+   "name": "Bhuntar",
+   "lat": 31.833,
+   "lon": 77.167,
+   "elev": 1084,
+   "days": 173,
+   "night": {
+    "ecmwf_ifs025": -1.1,
+    "gfs_seamless": 5.1,
+    "icon_seamless": 8.0
+   },
+   "day": {
+    "ecmwf_ifs025": -1.4,
+    "gfs_seamless": -0.3,
+    "icon_seamless": -1.7
+   }
+  },
+  {
+   "name": "Manali",
+   "lat": 32.267,
+   "lon": 77.167,
+   "elev": 2039,
+   "days": 118,
+   "night": {
+    "ecmwf_ifs025": -6.8,
+    "gfs_seamless": -4.1,
+    "icon_seamless": 0.8
+   },
+   "day": {
+    "ecmwf_ifs025": -2.4,
+    "gfs_seamless": -4.2,
+    "icon_seamless": -5.3
+   }
+  },
+  {
+   "name": "Shimla",
+   "lat": 31.1,
+   "lon": 77.167,
+   "elev": 2202,
+   "days": 179,
+   "night": {
+    "ecmwf_ifs025": -9.5,
+    "gfs_seamless": -4.8,
+    "icon_seamless": -3.1
+   },
+   "day": {
+    "ecmwf_ifs025": -3.7,
+    "gfs_seamless": -3.6,
+    "icon_seamless": -3.5
+   }
+  }
+ ]
+}

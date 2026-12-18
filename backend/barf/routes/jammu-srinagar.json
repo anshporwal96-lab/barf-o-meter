@@ -3,6 +3,8 @@
   "name": "Jammu → Srinagar (NH44)",
   "region": "Jammu & Kashmir",
   "road_names": ["jammu-srinagar", "srinagar-jammu", "nh-44", "nh 44", "nh44"],
+  "through_names": [],
+  "elsewhere": ["mughal road", "sinthan", "kishtwar", "gurez", "warwan", "bandipora", "razdan", "zojila", "kargil", "leh", "doda", "bhaderwah", "poonch", "rajouri"],
   "news_query": "\"Jammu-Srinagar\" OR Banihal OR Ramban OR Qazigund OR \"Navyug tunnel\"",
   "aliases": {"navyug": "Navyug Tunnel", "banihal-qazigund tunnel": "Navyug Tunnel", "qazigund-banihal tunnel": "Navyug Tunnel", "chenani-nashri": "Chenani–Nashri Tunnel", "nashri": "Chenani–Nashri Tunnel", "syama prasad mookerjee tunnel": "Chenani–Nashri Tunnel", "dr syama prasad mookerjee tunnel": "Chenani–Nashri Tunnel"},
   "tunnel_names": [{"name": "Chenani–Nashri Tunnel", "lat": 33.08, "lon": 75.29}, {"name": "Navyug Tunnel", "lat": 33.52, "lon": 75.17}],

@@ -6,6 +6,8 @@ Modes:
   sample   - a built-in synthetic storm scenario that works offline (clearly labelled in the UI)
 """
 import json
+import math
+import os
 import threading
 import time
 import urllib.error
@@ -136,12 +138,86 @@ def _to_blended_series(item, models):
     return blended
 
 
+# ---------- local corrections ----------
+# Global models miss the cold pools and warm slopes of Himalayan valleys: three winters of station
+# readings showed them 4 °C too warm at night in Bhuntar and 5-6 °C too cold at Shimla. Near a station
+# we know about, each model's temperature is corrected by its own past error (see calibration.json).
+FULL_KM, NONE_KM = 5.0, 25.0          # full correction within 5 km of the station, none beyond 25 km
+FULL_DZ, NONE_DZ = 200.0, 600.0       # and only for roads at about the station's height
+_calibration = None
+
+
+def _stations():
+    global _calibration
+    if _calibration is None:
+        path = os.path.join(os.path.dirname(__file__), "calibration.json")
+        with open(path, encoding="utf-8") as f:
+            _calibration = json.load(f)["towns"]
+    return _calibration
+
+
+def _km(a_lat, a_lon, b_lat, b_lon):
+    dy = (a_lat - b_lat) * 111.2
+    dx = (a_lon - b_lon) * 111.2 * math.cos(math.radians((a_lat + b_lat) / 2))
+    return math.hypot(dx, dy)
+
+
+def _fade(x, full, none):
+    return 1.0 if x <= full else max(0.0, (none - x) / (none - full))
+
+
+def nearest_station(point):
+    """(station, weight 0..1) for the calibrated station that applies to this point, or (None, 0)."""
+    best, best_w = None, 0.0
+    for st in _stations():
+        w = (_fade(_km(point["lat"], point["lon"], st["lat"], st["lon"]), FULL_KM, NONE_KM)
+             * _fade(abs((point.get("elev") or st["elev"]) - st["elev"]), FULL_DZ, NONE_DZ))
+        if w > best_w:
+            best, best_w = st, w
+    return best, best_w
+
+
+def _daytime(time_text):
+    """0 at night (20:00-08:00), 1 in the afternoon (11:00-17:00), in between on the hours around them."""
+    h = int(time_text[11:13])
+    if 11 <= h <= 17:
+        return 1.0
+    if h <= 8 or h >= 20:
+        return 0.0
+    return (h - 8) / 3 if h < 11 else (20 - h) / 3
+
+
+def calibrate(points, series_list):
+    """Correct each model's temperature and dew point near calibrated stations, then re-average."""
+    for p, s in zip(points, series_list):
+        st, w = nearest_station(p)
+        models = s.get("models")
+        if not st or not models:
+            continue
+        for m, ms in models.items():
+            night, day = st.get("night", {}).get(m, 0.0), st.get("day", {}).get(m, 0.0)
+            if not (night or day):
+                continue
+            offsets = [w * (night + (day - night) * _daytime(t)) for t in ms["time"]]
+            for v in ("temperature_2m", "dew_point_2m"):
+                ms[v] = [None if x is None else round(x - o, 2) for x, o in zip(ms[v], offsets)]
+        for v in ("temperature_2m", "dew_point_2m"):
+            cols = [ms[v] for ms in models.values()]
+            s[v] = [_mean(c[k] for c in cols) for k in range(len(s["time"]))]
+        s["calibrated"] = {"station": st["name"], "weight": round(w, 2)}
+    return series_list
+
+
 def describe(series_list, mode):
     """Human label for where the weather came from."""
     models = series_list[0].get("models") if series_list else None
     if mode == "forecast" and models:
         names = [MODEL_NAMES.get(m, m) for m in models]
-        return "Live forecast: average of " + (", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]) + " (Open-Meteo)"
+        text = "Live forecast: average of " + (", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]) + " (Open-Meteo)"
+        near = list(dict.fromkeys(s["calibrated"]["station"] for s in series_list if s.get("calibrated")))
+        if near:
+            text += ", temperatures corrected near " + (", ".join(near[:-1]) + " and " + near[-1] if len(near) > 1 else near[0])
+        return text
     return None
 
 
@@ -172,7 +248,7 @@ def fetch(points, mode="forecast", day=None, days=3):
         extra = {"past_days": 3, "forecast_days": days}
         try:
             items = _request(url, points, variables, {**extra, "models": ",".join(MODELS)})
-            return [_to_blended_series(it, MODELS) for it in items]
+            return calibrate(points, [_to_blended_series(it, MODELS) for it in items])
         except WeatherError as e:
             if "limit" in str(e).lower():
                 raise

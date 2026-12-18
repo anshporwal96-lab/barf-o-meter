@@ -14,7 +14,7 @@ from barf.advisories import parse_advisory, ranges_on_trip  # noqa: E402
 from barf.api import dispatch  # noqa: E402
 from barf.assess import assess_trip, etas  # noqa: E402
 from barf.news import read_headline  # noqa: E402
-from barf.route import NoRoute, Stretch, all_corridors, build_stretches, load_route, plan_trip  # noqa: E402
+from barf.route import NoRoute, Stretch, all_corridors, build_stretches, load_corridor, load_route, plan_trip  # noqa: E402
 
 
 def stretch(**kw):
@@ -169,6 +169,41 @@ class NewsTests(unittest.TestCase):
         self.assertEqual(police["places"], ["Gulmarg"])      # the UT's name is not the town of Jammu
         self.assertEqual(police["topic"], "Travel advisory")
 
+    def test_closures_of_other_things_are_ignored(self):
+        # found in three winters of real headlines: none of these is our road
+        self.assertIsNone(self.read("Gulmarg Gondola Remains Shut for Third Day, Leaving Tourists Disappointed"))
+        self.assertIsNone(self.read("Himachal Tourism Dept shuts down illegal ziplines in Narkanda"))
+        self.assertIsNone(self.read("Mumbai tourist falls of mid-air, paragliding suspended at Kullu site"))
+        self.assertIsNone(self.read("Himachal's Sissu village shuts doors to tourists for 40 days to protect traditions"))
+        self.assertIsNone(self.read("Jammu and Kashmir: Train services on Banihal-Baramulla section halted due to heavy snowfall"))
+        self.assertIsNone(self.read("DGP inaugurates new infrastructure blocks at Gulmarg Police Station"))
+        self.assertNotEqual((self.read("Why Chains And 4x4 Matter on the Gulmarg road") or {}).get("status"), "4x4_only")
+
+    def test_only_a_road_opening_counts_as_open(self):
+        # an "open" would cancel a real closure, so it must be about the road, and about today
+        self.assertNotEqual((self.read("Villagers open homes to tourists stranded in Sonamarg snowfall") or {}).get("status"), "open")
+        self.assertIsNone(self.read("Dharmarth Trust reopens Maharani Temple in Gulmarg for devotees"))
+        self.assertIsNone(self.read("Two NH-44 tunnels on Ramban-Banihal stretch expected to open by Dec 31"))
+        self.assertEqual(self.read("Jammu-Srinagar Highway to Remain Open for Traffic From Both Sides")["status"], "open")
+
+    def test_closures_somewhere_else_do_not_close_our_road(self):
+        self.assertIsNone(self.read("Rohtang Pass closed due to heavy snow, Solang Nullah emerges as top attraction"))
+        self.assertIsNone(read_headline("Srinagar-Jammu highway closed for second day, over 3-ft snow in Gulmarg",
+                                        [load_corridor("srinagar-gulmarg")]))
+        self.assertEqual(self.read("Two-Way Traffic Allowed on Jammu-Srinagar Highway, Kishtwar-Sinthan Road Shut")["status"], "open")
+
+    def test_a_longer_highway_closed_is_only_a_caution(self):
+        # "Srinagar-Leh highway closed" is almost always Zojila, beyond Sonamarg
+        leh = self.read("Stranded drivers protest as Srinagar-Leh highway remains closed")
+        self.assertEqual(leh["status"], "caution")
+        self.assertEqual(leh["topic"], "Highway closed further along")
+        self.assertEqual({s["corridor"] for s in leh["spans"]}, {"srinagar-sonamarg"})
+        self.assertEqual(self.read("Leh-Manali National Highway closed for all vehicles due to winter conditions")["status"],
+                         "caution")
+        # but a place on our road, or our road by name, is still a closure
+        self.assertEqual(self.read("Manali-Leh highway closed beyond Solang Nala")["status"], "closed")
+        self.assertEqual(self.read("Snowfall Cuts Off Jammu-Srinagar Highway, Vehicles Stranded")["status"], "closed")
+
     def test_newest_news_wins_on_a_stretch(self):
         trip = load_route()
         st = [s for s in build_stretches(trip) if s.from_place == "Atal Tunnel"][:1]
@@ -315,3 +350,50 @@ class AccuracyTests(unittest.TestCase):
                    precipitation=[0] * 50, snowfall=[0] * 50, snow_depth=[0] * 50)
         ice = [h for h in hz.assess_stretch(stretch(shaded=True), s, 30, "hatchback") if h["type"] == "black_ice"][0]
         self.assertEqual(ice["level"], "yellow")
+
+
+class WinterBacktestFixes(unittest.TestCase):
+    """The fixes from checking three winters (2024-25 to Dec 2026) against stations and road news."""
+
+    def test_rain_on_a_road_near_freezing_counts_as_snow(self):
+        # 28 Dec 2024: Srinagar got 20 mm of snow that the models called rain at 1-2 °C
+        cold = series(temperature_2m=[0.5] * 50, rain=[1.0] * 50, snowfall=[0.0] * 50)
+        warm = series(temperature_2m=[3.0] * 50, rain=[1.0] * 50, snowfall=[0.0] * 50)
+        self.assertAlmostEqual(hz._snowfall_window(cold, 30, 6), 4.2)
+        self.assertEqual(hz._snowfall_window(warm, 30, 6), 0)
+        self.assertIn("snow", [h["type"] for h in hz.assess_stretch(stretch(), cold, 30, "hatchback")])
+
+    def test_a_road_stays_risky_for_days_after_heavy_snow(self):
+        # Jammu-Srinagar, Jan 2026: shut 24-26 Jan although the snow had stopped on the 24th
+        hours = 120
+        snow = [0.0] * hours
+        for h in range(10, 30):
+            snow[h] = 1.0          # 20 cm, then it stops
+        s = series(hours, temperature_2m=[-3.0] * hours, dew_point_2m=[-10.0] * hours, rain=[0.0] * hours,
+                   snowfall=snow, snow_depth=[0.0] * hours)
+        types = lambda i, v="hatchback": {h["type"]: h["level"] for h in hz.assess_stretch(stretch(), s, i, v)}
+        self.assertNotIn("snow", types(60))                 # a day after: no fresh snow any more...
+        self.assertEqual(types(60)["snowed_in"], "yellow")   # ...but the road may still be being cleared
+        self.assertNotIn("snowed_in", types(110))           # 3 days later: forgotten
+        for h in range(30, 40):
+            snow[h] = 1.5           # 35 cm in two days: red for 2WD, a caution for 4×4
+        self.assertEqual(types(45)["snowed_in"], "red")
+        self.assertEqual(types(45, "4x4")["snowed_in"], "yellow")
+
+    def test_temperatures_are_corrected_near_stations_with_a_known_error(self):
+        from barf import weather
+        times = [f"2026-12-20T{h:02d}:00" for h in range(24)]
+        def point_series():
+            models = {m: {"time": times, "temperature_2m": [-5.0] * 24, "dew_point_2m": [-9.0] * 24}
+                      for m in weather.MODELS}
+            return {"time": times, "temperature_2m": [-5.0] * 24, "dew_point_2m": [-9.0] * 24, "models": models}
+        shimla = {"lat": 31.10, "lon": 77.167, "elev": 2202}
+        far = {"lat": 33.0, "lon": 76.0, "elev": 3000}
+        a, b = weather.calibrate([shimla, far], [point_series(), point_series()])
+        station = weather.nearest_station(shimla)[0]
+        night = sum(station["night"].values()) / 3
+        self.assertAlmostEqual(a["temperature_2m"][3], round(-5.0 - night, 2), places=1)   # models ran too cold at night
+        self.assertGreater(a["temperature_2m"][3], -5.0)
+        self.assertEqual(a["calibrated"]["station"], "Shimla")
+        self.assertEqual(b["temperature_2m"][3], -5.0)                # nothing known there: unchanged
+        self.assertNotIn("calibrated", b)
