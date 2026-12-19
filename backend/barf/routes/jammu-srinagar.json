@@ -6,6 +6,7 @@
   "through_names": [],
   "elsewhere": ["mughal road", "sinthan", "kishtwar", "gurez", "warwan", "bandipora", "razdan", "zojila", "kargil", "leh", "doda", "bhaderwah", "poonch", "rajouri"],
   "news_query": "\"Jammu-Srinagar\" OR Banihal OR Ramban OR Qazigund OR \"Navyug tunnel\"",
+  "closes_after": {"snow_24h_cm": 10, "snow_48h_cm": 15, "snow_72h_cm": 30, "rain_24h_mm": 60, "who": "J&K Traffic Police", "why": "Traffic police shut NH-44 to all vehicles for snow at the Banihal end and for landslides after heavy rain (6 of 8 closure days in three winters, no quiet day)"},
   "aliases": {"navyug": "Navyug Tunnel", "banihal-qazigund tunnel": "Navyug Tunnel", "qazigund-banihal tunnel": "Navyug Tunnel", "chenani-nashri": "Chenani–Nashri Tunnel", "nashri": "Chenani–Nashri Tunnel", "syama prasad mookerjee tunnel": "Chenani–Nashri Tunnel", "dr syama prasad mookerjee tunnel": "Chenani–Nashri Tunnel"},
   "tunnel_names": [{"name": "Chenani–Nashri Tunnel", "lat": 33.08, "lon": 75.29}, {"name": "Navyug Tunnel", "lat": 33.52, "lon": 75.17}],
   "note": "Road shape, road km and elevations are real (see 'source'). The 'shaded' and 'avalanche_prone' flags are demo assumptions, not official data: replace them with verified sources before real use.",

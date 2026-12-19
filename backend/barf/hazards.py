@@ -110,6 +110,29 @@ def assess_stretch(stretch, series, i, vehicle="hatchback"):
                                "The road may still be closed, or open to one lane or 4×4 only, while it is cleared.",
                                snow72_cm=round(s72), snow48_cm=round(s48)))
 
+    # 1c. Some roads are shut by the authorities after much less snow than 1b expects, for every vehicle:
+    #     NH-44 at the Banihal end after ~10 cm, or after heavy rain brings landslides (routes/<id>.json).
+    rule = getattr(stretch, "closes_after", None)
+    if rule:
+        s24, s48 = _snowfall_window(series, i, 24), _snowfall_window(series, i, 48)
+        r24 = sum(_window(series, "rain", i, 24))
+        why = []
+        if s24 >= rule.get("snow_24h_cm", 1e9):
+            why.append(f"{s24:.0f} cm of snow in the last day")
+        elif s48 >= rule.get("snow_48h_cm", 1e9):
+            why.append(f"{s48:.0f} cm of snow in the last 2 days")
+        elif s72 >= rule.get("snow_72h_cm", 1e9):     # snow has stopped, but clearing takes days
+            why.append(f"{s72:.0f} cm of snow in the last 3 days, still being cleared")
+        if r24 >= rule.get("rain_24h_mm", 1e9):
+            why.append(f"{r24:.0f} mm of rain in the last day (landslides)")
+        if why:
+            who = rule.get("who", "The authorities")
+            hazards.append(_hazard("likely_closed", "red",
+                                   f"{' and '.join(why).capitalize()}. {who} usually close this road to all "
+                                   "vehicles after this much, often for a day or two while it is cleared.",
+                                   snow24_cm=round(s24), snow48_cm=round(s48), rain24_mm=round(r24),
+                                   who=who, reason=" and ".join(why)))
+
     # 2. Black ice: water on the road that freezes.
     #    Water comes from rain, or from snow that really melted: the snow on the ground shrank
     #    on a day above freezing, or the day got clearly warm (>= 3 °C). Snow merely lying

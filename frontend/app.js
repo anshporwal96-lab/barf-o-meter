@@ -101,7 +101,7 @@ function ic(name, cls = "") {
   return `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.alert}</svg>`;
 }
 const HAZARD_IC = {
-  snow: "snow", snowed_in: "ban", black_ice: "ice", visibility: "fog", whiteout: "blizzard", wind: "wind", avalanche: "avalanche",
+  snow: "snow", snowed_in: "ban", likely_closed: "ban", black_ice: "ice", visibility: "fog", whiteout: "blizzard", wind: "wind", avalanche: "avalanche",
   cold: "cold", official: "shield", news: "news", report: "users", data: "help", tunnel: "tunnel",
 };
 const PACK_IC = {
@@ -145,6 +145,7 @@ async function api(method, path, body) {
     headers: { "x-watcher": WATCHER, ...(body ? { "content-type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
+  if (res.status === 429) throw new Error("Lots of people are checking right now. Please try again in a few seconds.");
   const data = res.status === 204 ? null : await res.json();
   if (!res.ok) throw new Error((data && data.error) || `Request failed (${res.status})`);
   return data;
@@ -323,13 +324,26 @@ function drawProfile(trip, stretches) {
         (w > 34 ? `<text x="${x(t.from_km) + w / 2}" y="${base - 7}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#334155">${esc(w > 70 ? t.name : name)}</text>` : "");
     })
     .join("");
+  // Pick which towns get a name: keep them ~58 px apart, always name the last town, and drop the
+  // name before it if the two would print on top of each other (e.g. Tandi and Keylong on a phone).
+  const n = trip.waypoints.length;
+  const named = new Array(n).fill(false);
   let lastX = -99;
+  trip.waypoints.forEach((w, i) => {
+    const px = x(w.km);
+    if (px - lastX > 58 || i === n - 1) { named[i] = true; lastX = px; }
+  });
+  const endX = x(trip.waypoints[n - 1].km), endW = trip.waypoints[n - 1].name.length * 6.2;
+  for (let i = n - 2; i > 0; i--) {
+    if (!named[i]) continue;
+    if (endX - endW - x(trip.waypoints[i].km) < trip.waypoints[i].name.length * 3.3) named[i] = false;
+    break;
+  }
   const places = trip.waypoints
     .map((w, i) => {
       const px = x(w.km);
-      const last = i === trip.waypoints.length - 1;
-      const label = px - lastX > 58 || last;
-      if (label) lastX = px;
+      const last = i === n - 1;
+      const label = named[i];
       return `<line x1="${px}" x2="${px}" y1="${pt - 4}" y2="${base}" stroke="#a9bccd" stroke-dasharray="2 3" stroke-width="1"/>` +
         (label ? `<text x="${px}" y="${pt - 10}" text-anchor="${i === 0 ? "start" : last ? "end" : "middle"}" font-size="10.5" font-weight="600" fill="#24507a">${esc(w.name)}</text>` : "");
     })

@@ -104,7 +104,11 @@ def assess(body):
         now = departure   # in a replay, "now" is the moment you would have left
         wx = weather.fetch(points, "replay", day)
     elif mode == "forecast":
-        wx = weather.fetch_forecast(points)
+        if departure > now + timedelta(days=watch.MAX_DAYS_AHEAD):
+            raise BadRequest(f"Mountain forecasts aren't reliable more than {watch.MAX_DAYS_AHEAD} days ahead. "
+                             "Pick a closer departure time.")
+        # Cover the departure day, the next 24 hours of other departure times, and the drive itself.
+        wx = weather.fetch_forecast(points, days=(departure.date() - now.date()).days + 3)
     else:
         raise BadRequest("data must be forecast, replay or sample")
 

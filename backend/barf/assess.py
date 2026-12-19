@@ -17,6 +17,7 @@ ISSUE_INFO = {
     "official": ("📢", "Official advisory", "Official orders override any forecast. Follow police instructions at checkpoints."),
     "news": ("📰", "In the news", "Read the report and call the local police control room (112) before you set off."),
     "snow": ("❄️", "Fresh snow on the road", "Fit chains before this stretch, or wait for the snow to stop and the plough to pass."),
+    "likely_closed": ("⛔", "Road likely closed", "This highway is usually shut after this much snow or rain. Check the traffic police advisory before you set off, and plan for a day's delay."),
     "snowed_in": ("🚧", "May still be snowed in", "Heavy snow fell in the last few days. Check the traffic police advisory or call 112 before you set off, and carry chains."),
     "black_ice": ("🧊", "Black ice", "Low gear, gentle throttle, no sudden braking. Ice eases late morning once sun reaches the road."),
     "visibility": ("🌫️", "Poor visibility", "Fog lights on, slow down and keep a long gap. Don't overtake."),
@@ -53,7 +54,7 @@ def etas(stretches, departure, vehicle):
     return out
 
 
-WEATHER_TYPES = {"snow", "snowed_in", "black_ice", "visibility", "whiteout", "wind", "avalanche", "cold"}
+WEATHER_TYPES = {"snow", "snowed_in", "likely_closed", "black_ice", "visibility", "whiteout", "wind", "avalanche", "cold"}
 NEEDS = {"visibility": "visibility"}   # the input a model must have to judge this hazard
 
 
@@ -144,6 +145,9 @@ def _summary(kind, hazards):
         return f"{_range_text([d['snow_cm'] for d in data], ' cm', '{:.1f}')} of fresh snow in the 6 hours before you get there"
     if kind == "snowed_in":
         return f"{max(d['snow72_cm'] for d in data)} cm of snow in the last 3 days; the road may still be being cleared"
+    if kind == "likely_closed":
+        d = max(data, key=lambda d: (d["snow48_cm"], d["snow24_cm"], d["rain24_mm"]))
+        return f"{d['reason'][:1].upper()}{d['reason'][1:]}: {d['who']} usually close the road"
     if kind == "black_ice":
         why = list(dict.fromkeys(w for d in data for w in d.get("why", [])))
         return f"{_range_text([d['temp'] for d in data], ' °C')}; " + ", ".join(why[:3])
@@ -236,9 +240,9 @@ def trip_stats(results, vehicle):
 def _pack_list(results, issues, vehicle):
     kinds = {i["type"] for i in issues if i["level"] != "green"}
     items = [("fuel", "⛽", "Full tank", "you may idle for hours")]
-    if kinds & {"snow", "snowed_in", "black_ice"} and vehicle["id"] != "bike":
+    if kinds & {"snow", "snowed_in", "likely_closed", "black_ice"} and vehicle["id"] != "bike":
         items.append(("chains", "⛓️", "Snow chains", "and practise fitting them"))
-    if kinds & {"cold", "snow", "snowed_in", "black_ice", "avalanche", "whiteout"} or any(r["rating"] == "red" for r in results):
+    if kinds & {"cold", "snow", "snowed_in", "likely_closed", "black_ice", "avalanche", "whiteout"} or any(r["rating"] == "red" for r in results):
         items += [("layers", "🧣", "Blankets & warm layers", "for everyone in the vehicle"),
                   ("food", "🍫", "Food & warm water", "enough for a long wait")]
     if any(r["tunnel"] for r in results):

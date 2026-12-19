@@ -25,6 +25,14 @@ Globals:
       AllowOrigins: ["*"]
       AllowMethods: [GET, POST, DELETE, OPTIONS]
       AllowHeaders: [content-type, x-watcher]
+    # Limits for the whole API, so a bot can't run up the bill or get us blocked by the free weather service.
+    DefaultRouteSettings:
+      ThrottlingRateLimit: 10      # requests per second, all visitors together
+      ThrottlingBurstLimit: 20
+    RouteSettings:
+      "POST /assess":             # each check asks for up to 60 points x 3 weather models
+        ThrottlingRateLimit: 2
+        ThrottlingBurstLimit: 5
 
 Resources:
   BarfTable:

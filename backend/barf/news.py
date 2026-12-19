@@ -31,6 +31,11 @@ ACTIVE_HOURS = 24
 IST = timezone(timedelta(hours=5, minutes=30))
 STORY_SPLIT = re.compile(r"\s*[;|]\s*")                     # separate stories in one headline
 CLAUSE_SPLIT = re.compile(r"\s*(?:[:,]|\s-\s|\s–\s)\s*")    # parts of one story
+# Travel guides ("Planning a trip to Sissu? Best places for snowfall") talk about snow but report nothing.
+TRAVEL_GUIDE_RE = re.compile(r"\b(plan(?:ning)? (?:a|your) (?:trip|visit|holiday|vacation)|places to (?:visit|see|stay)"
+                             r"|best (?:places|time|spots|destinations|hill stations)|things to do|how to reach"
+                             r"|travel (?:tips|guide)|itinerar(?:y|ies)|weekend getaways?|must[- ]visit|bucket list"
+                             r"|hidden gems|honeymoon|tourist (?:spots|places|destinations|attractions))\b")
 
 _cache = {}          # corridor id -> {"at": epoch seconds, "headlines": [...], "error": str|None}
 _lock = threading.Lock()
@@ -85,7 +90,10 @@ def read_headline(title, corridors):
     "Keylong shivers, 150 roads closed in Himachal" names Keylong and closures in different clauses:
     only a clear closed / open / 4×4 status may span clauses ("Atal Tunnel: road closed after snowfall").
     Clauses about a gondola, a train or a village are skipped, and so is a status about another road.
+    Travel guides and listicles are skipped whole.
     """
+    if TRAVEL_GUIDE_RE.search(title.lower()):
+        return None
     for story in STORY_SPLIT.split(title):
         clauses = [c for c in CLAUSE_SPLIT.split(story) if c and not not_about_road(c)]
         for clause in clauses:

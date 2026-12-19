@@ -4,6 +4,8 @@
 
 > Built for **Winter Hacks** (WeMakeDevs × AWS Builder Center, Bharat Builds Tour).
 >
+> **🌐 Try it live: https://main.d29asnbav94r7h.amplifyapp.com** (runs on AWS Lambda, API Gateway, DynamoDB, EventBridge and Amplify in Mumbai)
+>
 > **Team:** [anshporwal96-lab](https://github.com/anshporwal96-lab) and [srishtivma](https://github.com/srishtivma).
 
 ![Barf-o-Meter screenshot](docs/screenshot.png)
@@ -86,7 +88,7 @@ Deciding **which warnings actually apply to your route and time**, when:
 - the answer depends on your vehicle,
 - and a message that cries wolf gets ignored, while one that comes too late is useless.
 
-Our approach: advisories and news headlines are converted to km ranges on every road they mention (Amazon Bedrock, with a keyword fallback), so they land in the right place on any trip in either direction. Official notices always win, news is newest-wins and expires after a day, traveller reports lose weight over time, and every hazard says *why* it was raised. On top of that, each watched trip remembers what you were told, so we can tell a real change from noise.
+Our approach: advisories and news headlines are converted to km ranges on every road they mention (by a keyword reader, or Amazon Bedrock when it is switched on), so they land in the right place on any trip in either direction. Official notices always win, news is newest-wins and expires after a day, traveller reports lose weight over time, and every hazard says *why* it was raised. On top of that, each watched trip remembers what you were told, so we can tell a real change from noise.
 
 ### What we never claim
 - ❌ "Predicts avalanches" → ✅ flags **avalanche-favourable conditions** and tells you to follow official warnings.
@@ -112,9 +114,9 @@ flowchart LR
 |---|---|
 | **Lambda** (API) | Saves trips, splits routes, applies the hazard rules, finds the best departure time |
 | **Lambda** (checker) + **EventBridge** | Every 5 minutes, re-checks each trip that is due (every 30 minutes, or at once after a new official notice), records any message and sends it to Telegram |
-| **API Gateway (HTTP API)** | Public API for the web app |
+| **API Gateway (HTTP API)** | Public API for the web app, rate-limited (10 requests a second in all, 2 a second for route checks) so bots can't run up the bill |
 | **DynamoDB** | Watched trips with their messages, official advisories and traveller reports |
-| **Amazon Bedrock** | Turns free-text advisories into structured closures on the route |
+| **Amazon Bedrock** *(optional, off in the live demo)* | Turns free-text official notices into structured closures on the route. Set `BedrockModelId` to switch it on; until then a keyword reader does the job, and it is also the fallback if Bedrock fails. Our new AWS account isn't cleared for Bedrock yet, so the live demo uses the keyword reader. |
 | **Amplify Hosting** | Hosts the web app |
 
 Planned: **SMS (SNS)** for people without Telegram, plus **Location Service** for routes beyond the built-in ones.
@@ -145,7 +147,7 @@ The scripts are in `scripts/backtest/`; anyone can re-run them.
 |---|---|---|
 | Overnight low, forecast a day ahead, Dec 2026 (144 station-days) | off by 2.4 °C on average | **1.7 °C** |
 | Days a station reported snow that the app saw coming (62 days) | 42 | **47** (false alarms 7 → 13) |
-| Days the news reported one of our roads closed (16) | 8 red, 3 caution, **5 shown clear** | **10 red, 5 caution, 1 clear** |
+| Days the news reported one of our roads closed (16) | 8 red, 3 caution, **5 shown clear** | **13 red, 2 caution, 1 clear** |
 | Quiet days (no road news) with red at 08:00, all roads | 7% | 8% |
 
 What changed, and why:
@@ -153,7 +155,8 @@ What changed, and why:
 - **Per-town temperature corrections.** Every model was 4-6 °C too cold at Shimla and 4 °C too warm at night in Bhuntar's valley, the same way in both past winters. `backend/barf/calibration.json` holds each model's error at 6 stations; roads within 25 km and about the station's height are corrected (`scripts/backtest/calibrate.py` relearns it).
 - **Wet snow counts as snow.** On 28 Dec 2024 Srinagar got 20 mm of snow that the models called rain at 1-2 °C. Rain on a road at 1 °C or colder now counts as snow.
 - **"May still be snowed in".** The Jammu-Srinagar highway stayed shut 24-26 Jan 2026 after the snow had stopped. Ten cm or more of snow in the last 3 days is now a caution; 30 cm in 2 days is red for 2WD vehicles.
-- **The news reader is stricter.** 18 of 34 "closed" days were wrong: a gondola, ziplines, paragliding, a village closed for rituals, Rohtang Pass (the tunnel bypasses it), and the Srinagar-Leh highway, which closes at Zojila, beyond Sonamarg. Those are now ignored, or shown as "Highway closed further along" instead of closing our road.
+- **"Road likely closed" on NH-44.** The traffic police shut the Jammu-Srinagar highway to every vehicle after much less snow than other roads need: 10 cm in a day, 15 cm in two, 30 cm in three while it is cleared, or 60 mm of rain (landslides). That rule, kept in `routes/jammu-srinagar.json`, turned 3 of its closure days from caution to red and flagged none of its 165 quiet days.
+- **The news reader is stricter.** 18 of 34 "closed" days were wrong: a gondola, ziplines, paragliding, a village closed for rituals, Rohtang Pass (the tunnel bypasses it), and the Srinagar-Leh highway, which closes at Zojila, beyond Sonamarg. Those are now ignored, or shown as "Highway closed further along" instead of closing our road. Travel guides and listicles ("best places to see snowfall") are skipped too.
 
 Still weak: Manali → Keylong is red at 08:00 on about a third of quiet winter days, nearly all for black ice high up in Lahaul, where no station's readings are public to correct the forecast (the app nearly always finds a safe time later that morning). Snow and road numbers use each model's latest forecast for the hour, the best case; temperatures use the forecast made the day before.
 

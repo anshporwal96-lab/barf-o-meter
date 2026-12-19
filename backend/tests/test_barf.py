@@ -179,6 +179,15 @@ class NewsTests(unittest.TestCase):
         self.assertIsNone(self.read("DGP inaugurates new infrastructure blocks at Gulmarg Police Station"))
         self.assertNotEqual((self.read("Why Chains And 4x4 Matter on the Gulmarg road") or {}).get("status"), "4x4_only")
 
+    def test_travel_guides_are_not_road_news(self):
+        # seen live on 19 Dec 2026: a listicle about snowfall in Sissu showed as "Snowfall reported"
+        self.assertIsNone(self.read("Planning A Trip To Sissu In December 2026? Best Places To Visit For Snowfall, "
+                                    "Things To Do, How To Reach And Travel Tips"))
+        self.assertIsNone(self.read("Manali in winter: 10 must-visit places and the best time to see snowfall"))
+        # real reports that mention tourists still count
+        self.assertEqual((self.read("Atal Tunnel closed after heavy snowfall, tourists stranded in Sissu") or {})
+                         .get("status"), "closed")
+
     def test_only_a_road_opening_counts_as_open(self):
         # an "open" would cancel a real closure, so it must be about the road, and about today
         self.assertNotEqual((self.read("Villagers open homes to tourists stranded in Sonamarg snowfall") or {}).get("status"), "open")
@@ -262,6 +271,25 @@ class ApiTests(unittest.TestCase):
         snow = [i for i in r["issues"] if i["type"] == "snow"]
         self.assertEqual(len(snow), 1)
         self.assertEqual((snow[0]["from"], snow[0]["to"]), ("Manali", "Keylong"))
+
+    def test_trips_days_ahead_ask_for_enough_forecast(self):
+        # seen live on 19 Dec 2026: trips 3+ days ahead showed only "No forecast data"
+        from datetime import timedelta
+        from unittest import mock
+        from barf import api, samples
+        asked = []
+        def fake_forecast(points, days=3):
+            asked.append(days)
+            return samples.fetch(points, departure.date())
+        departure = (api.now_ist() + timedelta(days=4)).replace(hour=10, minute=0, second=0, microsecond=0)
+        with mock.patch.object(api.weather, "fetch_forecast", fake_forecast), \
+             mock.patch.object(api.news, "for_trip", lambda trip, now: {"items": [], "errors": []}):
+            status, r = dispatch("POST", "/assess", {"departure": departure.isoformat(), "vehicle": "4x4_chains"})
+            too_far = dispatch("POST", "/assess", {"departure": (departure + timedelta(days=2)).isoformat()})[0]
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(asked[0], 6)          # today + 4 days + the next day's departure times
+        self.assertFalse([i for i in r["issues"] if i["type"] == "data"])
+        self.assertEqual(too_far, 400)                # more than 5 days ahead is refused, not guessed
 
     def test_bad_input_is_rejected(self):
         self.assertEqual(dispatch("POST", "/assess", {"vehicle": "spaceship", "data": "sample"})[0], 400)
@@ -362,6 +390,23 @@ class WinterBacktestFixes(unittest.TestCase):
         self.assertAlmostEqual(hz._snowfall_window(cold, 30, 6), 4.2)
         self.assertEqual(hz._snowfall_window(warm, 30, 6), 0)
         self.assertIn("snow", [h["type"] for h in hz.assess_stretch(stretch(), cold, 30, "hatchback")])
+
+    def test_nh44_is_likely_closed_after_much_less_snow(self):
+        # three winters: NH-44 was shut on 6 of 8 closure days with 10+ cm in a day, 15+ in two, or 60+ mm rain
+        rule = load_corridor("jammu-srinagar")["closes_after"]
+        nh44, lane = stretch(closes_after=rule), stretch()
+        snowy = series(temperature_2m=[-1.0] * 50, snowfall=[0.5] * 50, rain=[0.0] * 50)       # 12 cm in a day
+        wet = series(temperature_2m=[6.0] * 50, snowfall=[0.0] * 50, rain=[3.0] * 50)         # 72 mm in a day
+        light = series(temperature_2m=[-1.0] * 50, snowfall=[0.1] * 50, rain=[0.0] * 50)      # 2.4 cm in a day
+        def kinds(s, w, i=40):
+            return {h["type"]: h["level"] for h in hz.assess_stretch(s, w, i, "4x4_chains")}
+        self.assertEqual(kinds(nh44, snowy).get("likely_closed"), "red")      # shut for every vehicle
+        self.assertEqual(kinds(nh44, wet).get("likely_closed"), "red")        # landslides
+        self.assertNotIn("likely_closed", kinds(nh44, light))
+        self.assertNotIn("likely_closed", kinds(lane, snowy))                 # other roads keep the general rules
+        trip = plan_trip("Jammu", "Srinagar")
+        self.assertTrue(all(s.closes_after for s in build_stretches(trip)))
+        self.assertFalse(any(s.closes_after for s in build_stretches(plan_trip("Manali", "Keylong"))))
 
     def test_a_road_stays_risky_for_days_after_heavy_snow(self):
         # Jammu-Srinagar, Jan 2026: shut 24-26 Jan although the snow had stopped on the 24th

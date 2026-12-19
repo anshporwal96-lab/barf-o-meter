@@ -39,6 +39,7 @@ class Stretch:
     shaded: bool
     avalanche_prone: bool
     coords: list = field(default_factory=list)  # [[lat, lon], ...] along the road, for drawing
+    closes_after: dict = None   # this road's closure rule, if the corridor has one
 
     @property
     def km_mid(self):
@@ -46,6 +47,7 @@ class Stretch:
 
     def to_dict(self):
         d = asdict(self)
+        d.pop("closes_after", None)   # used by the server only; the page doesn't need it per stretch
         d["km_mid"] = self.km_mid
         return d
 
@@ -84,6 +86,8 @@ def load_corridor(cid):
             # longer highways this road is only part of, and places nearby that are not on it
             "through_names": raw.get("through_names", []), "elsewhere": raw.get("elsewhere", []),
             "news_query": raw.get("news_query", ""),
+            # roads the authorities shut after less snow than our general rules expect (see hazards.py, 1c)
+            "closes_after": raw.get("closes_after"),
             "waypoints": [{k: w[k] for k in ("name", "lat", "lon", "km", "elev")} for w in wps],
             "tunnels": raw.get("tunnels", []),
             "zones": zones,
@@ -292,6 +296,14 @@ def _covering(ranges, km):
     return next((r for r in ranges if r["from_km"] - 1e-6 <= km <= r["to_km"] + 1e-6), None)
 
 
+def _closure_rule(trip, km):
+    """The closure rule of the corridor this trip km lies on, if it has one."""
+    for p in trip["pieces"]:
+        if p["t_from"] - 1e-6 <= km <= p["t_to"] + 1e-6:
+            return load_corridor(p["corridor"]).get("closes_after")
+    return None
+
+
 def build_stretches(trip):
     """Split the trip into ~STRETCH_KM pieces that follow the road. Tunnels are one stretch each."""
     road = _road(trip)
@@ -335,6 +347,7 @@ def build_stretches(trip):
                 shaded=bool(zone.get("shaded")) and not tunnel,
                 avalanche_prone=bool(zone.get("avalanche_prone")) and not tunnel,
                 coords=[[round(p[0], 5), round(p[1], 5)] for p in piece],
+                closes_after=_closure_rule(trip, (s0 + s1) / 2),
             ))
     return stretches
 
