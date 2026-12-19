@@ -2,6 +2,7 @@
   "id": "bhuntar-manali",
   "name": "Bhuntar → Manali (Kullu valley, NH3)",
   "region": "Himachal Pradesh",
+  "speed_factor": 1.1,
   "road_names": ["kullu-manali", "manali-kullu", "bhuntar-manali"],
   "through_names": ["chandigarh-manali", "kiratpur-manali", "manali-chandigarh"],
   "elsewhere": ["rohtang", "jalori", "banjar", "manikaran", "kasol", "sainj", "aut tunnel", "mandi", "pandoh"],

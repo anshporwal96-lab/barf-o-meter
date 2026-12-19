@@ -31,12 +31,12 @@ That matters most for people who **have to** travel: a Lahaul resident taking a 
 
 ## What Barf-o-Meter does
 
-1. **Save your trip once:** from and to (154 towns on 32 winter roads across North India: Delhi, Punjab and Haryana, Himachal, Jammu & Kashmir, Ladakh and Uttarakhand), departure time (up to 5 days ahead), and one of 8 vehicle types.
+1. **Save your trip once:** from and to (152 towns on 32 winter roads across North India: Delhi, Punjab and Haryana, Himachal, Jammu & Kashmir, Ladakh and Uttarakhand), departure time (up to 5 days ahead), and one of 8 vehicle types.
    Trips can run in either direction and join roads, e.g. Delhi → Manali, Chandigarh → Kaza or Delhi → Auli. Plains highways are timed at highway speed, mountain roads at winter mountain speed.
 2. **We keep checking, every 30 minutes.** The route is split into ~3 km stretches, and for each one, *at the hour you'll reach it*, we check:
    - ❄️ **Fresh snow on the road:** forecast snowfall plus freezing level vs road altitude, with thresholds that depend on your vehicle
    - 🧊 **Black ice:** a wet road (melt, rain or near-saturated air) followed by a freeze, worse on shaded stretches
-   - 🌫️ **Visibility and whiteout:** low visibility, snow with strong gusts
+   - 🌫️ **Fog, visibility and whiteout:** fog when at least two of the three models show calm, nearly saturated air between evening and late morning (GFS alone forecasts visibility, and its dew point runs too dry over the plains, so averaging would hide the fog); low visibility; snow with strong gusts
    - 🏔️ **Avalanche-favourable conditions:** heavy fresh snow or rain on snow, *only on avalanche-prone stretches*
    - 🥶 **Severe cold:** wind chill, in case you get stuck
    - 💨 **Strong crosswinds:** for tall vans, buses, trucks and two-wheelers
@@ -44,7 +44,8 @@ That matters most for people who **have to** travel: a Lahaul resident taking a 
    - 📰 **Road news, automatically:** recent headlines about each road are read and placed on the route (closed / 4×4 only / reopened / caution); the newest wins and they expire after 24 hours
    - 🚗 **Traveller reports:** fade with age (half-life 3 hours), used when you leave within 6 hours
 
-   - 🚫 **Passes shut every winter:** Zojila, Baralacha La and Tanglang La (Manali-Leh), Pir Ki Gali (Mughal Road) and the road to Badrinath are treated as closed in their usual winter months, with a note that the exact dates are announced each year
+   - 🚫 **Passes shut every winter:** Zojila, Baralacha La and Tanglang La (Manali-Leh), Pir Ki Gali (Mughal Road) and the road to Badrinath are treated as closed in their usual winter months. A recent headline that the pass has reopened beats the usual dates, and a closure in the news counts even outside them
+   - 🌙 **Overnight stops:** a trip of more than 14 hours of driving is split into days of at most 11 hours, with a night at the last town (or summer tent camp) in reach. Every stretch after it is checked for the next day, when you'd really be there
 
    We also look at every departure time from 12 hours before to 24 hours after yours, so we always know the nearest safe time.
 
@@ -261,7 +262,7 @@ backend/barf/
   route.py        roads, trips between any two towns (joining roads), ~3 km stretches
   vehicles.py     vehicle types: snow / wind limits, speed, ice handling, tips
   news.py         automatic road status from news headlines (Google News RSS)
-  weather.py      Open-Meteo forecast / archive: 3-model average, one batched, cached request
+  weather.py      Open-Meteo forecast / archive: 3-model average, one batched request, cached per point and shared via DynamoDB
   samples.py      synthetic storm for offline demos
   hazards.py      the hazard rules and thresholds
   advisories.py   advisory parsing (Bedrock + keyword fallback), report fading
@@ -286,12 +287,12 @@ template.yaml     AWS SAM template
 
 ## Known limitations (honest list)
 - **Only the first 6 roads were checked against past winters.** The other roads use the same rules, but their accuracy hasn't been measured, and their temperatures aren't corrected against nearby stations yet.
-- **Watching another road isn't saved yet.** "Check this road" checks the other road once; a watched trip still follows the usual road.
-- **Winter-pass dates are typical, not announced.** Zojila, Manali-Leh, Mughal Road and Badrinath open and close on dates the authorities set each year; we use the usual months and say so on the card.
+- **Winter-pass dates are typical, not announced.** Zojila, Manali-Leh, Mughal Road and Badrinath open and close on dates the authorities set each year. We use the usual months, and news of a closure or a reopening overrides them, but only when a headline reports it.
+- **Drive times are typical winter times per road** (for example Jammu → Srinagar about 6 h 40 min), not live traffic. Trips follow the quickest road, so Shimla → Manali goes via Mandi, not over the Jalori Pass.
 - **Phone messages need Telegram.** Without it, messages only show on the web page (a pop-up and, if allowed, a browser notification). SMS is not built yet.
 - **Run locally, trips are only watched while the server is running** (and the laptop is awake). The page warns when a trip hasn't been checked for 90 minutes. Deployed to AWS, the checker runs around the clock.
 - **No accounts.** Your trips are tied to a random id in this browser: clear the browser's storage and you lose them.
-- **Free weather limits:** each check of a 70 km road is about 25 Open-Meteo calls. With sharing and the 50-minute cache, that's roughly a dozen different roads watched around the clock on the free tier.
+- **Free weather limits:** Open-Meteo's free tier is for non-commercial use and allows about 10,000 point-lookups a day. Forecasts are cached for 50 minutes on a ~4 km grid and, on AWS, shared between servers through DynamoDB (items delete themselves after an hour), so a rush of visitors fetches each forecast once. A public launch would need Open-Meteo's paid plan.
 - **The road shape is real, the hazard flags are not (yet).** All 32 roads follow OpenStreetMap, with road km and elevations from a terrain model (Copernicus 90 m for the first 6, NASA SRTM 30 m for the rest) and tunnels found automatically. Some towns that the highway bypasses (Chenani, Ramban, Anantnag) are placed at the nearest point on the highway. The `shaded` and `avalanche_prone` flags are **demo assumptions**, not official data.
 - **Road news is read from headlines, not official feeds.** It can miss a closure or misread a headline, so every item links to its article and expires after 24 hours. Google News may rate-limit busy servers; the app then keeps the last headlines it had.
 - **Thresholds are starting points**, checked against three winters (see *How accurate is it?*), not a validated safety standard.

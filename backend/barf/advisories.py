@@ -26,7 +26,8 @@ OPEN_RE = re.compile(r"\b(re-?open(?:ed|s|ing)?|restored|resum(?:ed|es|ing)|open
 CLOSED_RE = re.compile(r"\b(closed|closure|closes|blocked|blocks|shut|shuts|suspended|halted|cuts? off|band)\b")
 FOURX4_RE = re.compile(r"4\s*[x×]\s*4|four[- ]wheel|\b4wd\b")
 CAUTION_RE = re.compile(r"\b(stranded|stuck|rescued|evacuated|slippery|chains|one-way|advisory|avoid|caution"
-                        r"|landslide|avalanche|snowfall|snowbound|black ice|frozen)\b")
+                        r"|landslide|avalanche|snowfall|snowbound|black ice|frozen"
+                        r"|(?:dense|thick|heavy) fog|fog (?:disrupts|hits|blankets|engulfs|grips)|visibility|pile-?up)\b")
 MANY_ROADS_RE = re.compile(r"\b\d+\s+roads?\b")
 HIGHWAY_NAME = re.compile(r"\b[a-z]+\s*[-–]\s*[a-z]+\s+(?:national highway|highway|road|link|route|stretch)\b")
 LOCATION_WORDS = re.compile(r"\b(beyond|between|from|near|at|after|till|until|ahead of|on)\b")
@@ -65,6 +66,7 @@ def classify(text, news=False):
 
 CAUTION_TOPICS = [
     (r"\b(stranded|stuck|traffic jam|jams?|queues?)\b", "Vehicles stuck"),
+    (r"\bfog|visibility|pile-?up", "Fog on the road"),
     (r"avalanche", "Avalanche warning"),
     (r"landslide|shooting stones", "Landslide"),
     (r"slippery|black ice|frozen|freez", "Slippery roads"),
@@ -79,6 +81,13 @@ def caution_topic(text):
     return next((label for rx, label in CAUTION_TOPICS if re.search(rx, t)), "Caution")
 
 
+# Towns that share a name with one elsewhere: a plain "Srinagar" is not Kashmir's Srinagar when the text is about
+# Garhwal, and a plain "Rampur" is not Rampur Bushahr when it is about Moradabad. (The other town's own name,
+# "Srinagar (Garhwal)" or "Rampur (UP)", is matched through its road's aliases.)
+HOMONYMS = {
+    "srinagar": re.compile(r"\b(garhwal|uttarakhand|badrinath|kedarnath|rishikesh|pauri|rudraprayag|devprayag|chamoli|tehri)\b"),
+    "rampur": re.compile(r"\b(moradabad|bareilly|uttar pradesh|u\.p\.|up police|rudrapur|azam khan)\b"),
+}
 REGION_NAMES = re.compile(r"\bjammu\s*(?:and|&|-)?\s*kashmir\b|\bkullu district\b|\bshimla district\b")
 
 
@@ -90,7 +99,10 @@ def _mentioned_places(route, text):
         if alias in t:
             found.add(name)
     for w in route["waypoints"]:
-        if re.search(r"\b" + re.escape(w["name"].lower()) + r"\b", t):
+        name = w["name"].lower()
+        if name in HOMONYMS and HOMONYMS[name].search(t):
+            continue
+        if re.search(r"\b" + re.escape(name) + r"\b", t):
             found.add(w["name"])
     for tn in route.get("tunnels", []):
         if tn["name"] != "Tunnel" and tn["name"].lower().replace("–", "-") in t:
@@ -214,7 +226,12 @@ def locate(text, corridors=None, model_id=None, news=False):
     status = classify(text, news=news)
     out = {"status": status, "places": [], "parser": "keywords", "spans": []}
     through_only = []     # roads we only know are part of a longer highway that was reported closed
+    # "Srinagar-Jammu highway closed" names NH-44. Mughal Road also runs from Jammu to Srinagar, but the two
+    # towns in a highway's name don't put it on any road that isn't called that.
+    named = {c["id"] for c in corridors if _names_road(c, text)}
+    full_text = text
     for c in corridors:
+        text = HIGHWAY_NAME.sub(" ", full_text.lower().replace("–", "-")) if named and c["id"] not in named else full_text
         through = _names_through(c, text)
         if not (_mentioned_places(c, text) or _names_road(c, text) or through):
             continue
@@ -253,7 +270,7 @@ def locate(text, corridors=None, model_id=None, news=False):
             out["further_along"] = True
             return out
     if out["status"] == "caution":
-        out["topic"] = caution_topic(text)
+        out["topic"] = caution_topic(full_text)
     return out
 
 
@@ -272,10 +289,11 @@ def in_winter_window(day, rule):
     return lo <= md <= hi if lo <= hi else (md >= lo or md <= hi)
 
 
-def seasonal_advisories(trip, day):
+def seasonal_advisories(trip, day, news_items=()):
     """Passes that are shut every winter (Zojila, Baralacha La, Pir Ki Gali, Badrinath), as closures on this trip.
 
-    Dates move a little each year, so the card says "usually" and asks people to check the official notice.
+    Dates move a little each year. When a recent headline says the pass is open again (it opened early, or
+    hasn't shut yet), the news wins: the closure becomes a caution that quotes the headline.
     """
     out = []
     for cid in dict.fromkeys(trip["corridors"]):
@@ -289,8 +307,16 @@ def seasonal_advisories(trip, day):
                "title": f"Closed for winter between {rule['from_place']} and {rule['to_place']}",
                "reason": rule["why"], "spans": [{"corridor": cid, "from_km": a, "to_km": b}]}
         ranges = ranges_on_trip(adv, trip)
-        if ranges:
-            out.append((adv, ranges))
+        if not ranges:
+            continue
+        opened = [n for n in news_items if n.get("status") == "open" and n.get("active", True)
+                  and any(x < b2 and y > a2 for x, y in n.get("ranges", []) for a2, b2 in ranges)]
+        if opened:
+            n = max(opened, key=lambda x: x.get("published", ""))
+            adv = {**adv, "status": "caution", "source": "seasonal_open",
+                   "title": f"Usually shut now, but reported open: {n.get('title', '')}",
+                   "topic": "Reported open, usually shut in winter", "link": n.get("link")}
+        out.append((adv, ranges))
     return out
 
 
@@ -315,7 +341,7 @@ def advisory_applies(ranges, stretch, eta, adv):
 
 def advisory_hazard(adv, vehicle):
     status, news = adv["status"], adv.get("source") == "news"
-    who = "news report" if news else "official advisory"
+    who = "news report" if news or adv.get("source") == "seasonal_open" else "official advisory"
     if adv.get("source") == "seasonal":
         level, title, who = "closed", "Closed for winter", "every winter"
     elif status == "closed":

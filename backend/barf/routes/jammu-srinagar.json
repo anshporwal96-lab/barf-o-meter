@@ -2,6 +2,7 @@
   "id": "jammu-srinagar",
   "name": "Jammu → Srinagar (NH44)",
   "region": "Jammu & Kashmir",
+  "speed_factor": 1.4,
   "road_names": ["jammu-srinagar", "srinagar-jammu", "nh-44", "nh 44", "nh44"],
   "through_names": [],
   "elsewhere": ["mughal road", "sinthan", "kishtwar", "gurez", "warwan", "bandipora", "razdan", "zojila", "kargil", "leh", "doda", "bhaderwah", "poonch", "rajouri"],

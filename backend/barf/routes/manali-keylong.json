@@ -2,6 +2,7 @@
   "id": "manali-keylong",
   "name": "Manali → Keylong (via Atal Tunnel)",
   "region": "Himachal Pradesh",
+  "speed_factor": 1.0,
   "road_names": ["manali-keylong", "keylong-manali", "manali-sissu", "manali-atal tunnel"],
   "through_names": ["manali-leh", "leh-manali", "nh-3", "nh 3", "nh3"],
   "elsewhere": ["rohtang pass", "rohtang la", "rohtang top", "marhi", "darcha", "sarchu", "baralacha", "bara lacha", "shinku la", "kunzum", "kaza", "spiti", "pangi", "udaipur", "leh", "zingzingbar", "jispa"],

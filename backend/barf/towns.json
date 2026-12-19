@@ -1,5 +1,5 @@
 {
-  "_note": "regions: the state of towns on roads that cross a border. spots: places people drive to for snow or a holiday, offered as 'nearby safer places'. stays: towns with hotels, food and fuel, where you can wait out a closure.",
+  "_note": "regions: the state of towns on roads that cross a border. spots: places people drive to for snow or a holiday, offered as 'nearby safer places'. stays: towns with hotels, food and fuel, where you can wait out a closure. camps: tent camps (summer only) where long trips can stop for the night.",
   "regions": {"Jammu": "Jammu & Kashmir", "Kathua": "Jammu & Kashmir", "Samba": "Jammu & Kashmir",
               "Sonamarg": "Jammu & Kashmir", "Zojila": "Jammu & Kashmir",
               "Keylong": "Himachal Pradesh", "Jispa": "Himachal Pradesh", "Darcha": "Himachal Pradesh",
@@ -12,6 +12,7 @@
   "spots": ["Manali", "Solang Nala", "Sissu", "Keylong", "Kullu", "Shimla", "Kufri", "Narkanda", "Jibhi", "Reckong Peo", "Kaza",
             "Dharamshala", "McLeod Ganj", "Palampur", "Dalhousie", "Gulmarg", "Sonamarg", "Srinagar", "Leh", "Hunder", "Diskit",
             "Pangong Lake", "Auli", "Joshimath", "Badrinath", "Chopta", "Mussoorie", "Dhanaulti", "Nainital", "Munsiyari", "Kargil"],
+  "camps": ["Sarchu", "Pang", "Tangtse"],
   "stays": ["Delhi", "Sonipat", "Panipat", "Karnal", "Kurukshetra", "Ambala", "Zirakpur", "Chandigarh", "Rajpura", "Ludhiana",
             "Jalandhar", "Pathankot", "Kathua", "Samba", "Jammu", "Udhampur", "Batote", "Ramban", "Banihal", "Qazigund", "Anantnag",
             "Srinagar", "Tangmarg", "Gulmarg", "Ganderbal", "Kangan", "Sonamarg", "Akhnoor", "Rajouri", "Shopian", "Drass", "Kargil",

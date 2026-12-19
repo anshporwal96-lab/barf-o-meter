@@ -145,6 +145,8 @@ def look(trip, stretches, wx, vehicle, advisories, reports, planned, now, on_roa
         "reopened": next((_brief(i) for i in issues if i["level"] == "green" and i["type"] == "news"), None),
         "ratings": [r["rating"] for r in results],
         "drive_minutes": trip_stats(results, vehicle)["drive_minutes"],
+        # door to door, with any overnight stop: the last stretch's arrival time is when the trip ends
+        "trip_minutes": round((at(results[-1]["eta"]) - planned).total_seconds() / 60) if results else 0,
     }
 
 
@@ -351,16 +353,21 @@ def live_world(trip, stretches, planned, now):
     wx = weather.fetch_forecast(points, days)
     store = get_store()
     advisories = [(a, ranges_on_trip(a, trip)) for a in store.list("advisory")]
-    advisories += seasonal_advisories(trip, planned.date())
     headlines = news.for_trip(trip, now)
     advisories += [(n, n["ranges"]) for n in headlines["items"] if n["active"]]
+    advisories += seasonal_advisories(trip, planned.date(), headlines["items"])
     reports = store.list("report") if planned - now <= timedelta(hours=REPORTS_WITHIN_H) else []
     return wx, [(a, r) for a, r in advisories if r], reports, bool(headlines["errors"])
 
 
+def _trip(watch):
+    """The road they chose: the usual one, or another one picked from "Safer options" (kept as roads to avoid)."""
+    return plan_trip(watch["from"], watch["to"], avoid=set(watch.get("avoid") or ()))
+
+
 def begin(watch, now, world=live_world):
     """First look at a new trip (or one moved to another time): this is what they've been told so far."""
-    trip = plan_trip(watch["from"], watch["to"])
+    trip = _trip(watch)
     stretches = build_stretches(trip)
     planned = at(watch["departure"])
     wx, advisories, reports, _ = world(trip, stretches, planned, now)
@@ -377,11 +384,12 @@ def check(watch, now, world=live_world):
     """Check a trip again. Updates the watch in place and returns the alert, if the answer changed."""
     planned, told = at(watch["departure"]), watch["told"]
     left = told["state"] in (CLEAR, ON_ROAD) and now > planned
-    ends = planned + (timedelta(minutes=told["drive_minutes"] + 30) if left else timedelta(hours=LATER_H))
+    ends = planned + (timedelta(minutes=told.get("trip_minutes") or told["drive_minutes"]) + timedelta(minutes=30)
+                      if left else timedelta(hours=LATER_H))
     if now > ends:
         watch.update(stage=DONE, told={**told, "state": DONE}, good_since=None, checked_at=iso(now), next_check_at=None)
         return None
-    trip = plan_trip(watch["from"], watch["to"])
+    trip = _trip(watch)
     stretches = build_stretches(trip)
     try:
         wx, advisories, reports, news_down = world(trip, stretches, planned, now)
@@ -432,15 +440,19 @@ def create(owner, body, now):
     vehicle = body.get("vehicle") or vehicles.DEFAULT
     if vehicle not in vehicles.VEHICLES:
         raise WatchError(f"vehicle must be one of {', '.join(vehicles.VEHICLES)}")
+    avoid = body.get("avoid") or []
+    if isinstance(avoid, str):
+        avoid = [a for a in avoid.split(",") if a]
+    avoid = sorted(set(avoid))
     active = [w for w in get_store().list("watch") if w["owner"] == owner and w["stage"] == "active"]
-    if any((w["from"], w["to"], w["departure"], w["vehicle"]) ==
-           (body.get("from"), body.get("to"), iso(departure), vehicle) for w in active):
+    if any((w["from"], w["to"], w["departure"], w["vehicle"], sorted(w.get("avoid") or [])) ==
+           (body.get("from"), body.get("to"), iso(departure), vehicle, avoid) for w in active):
         raise WatchError("You're already watching this trip")
     if len(active) >= MAX_ACTIVE:
         raise WatchError(f"You can watch {MAX_ACTIVE} trips at a time. Stop watching one first")
-    trip = plan_trip(body.get("from"), body.get("to"))
-    watch = begin({"owner": owner, "from": trip["from"], "to": trip["to"], "vehicle": vehicle,
-                   "departure": iso(departure), "created_at": iso(now), "alerts": []}, now)
+    trip = plan_trip(body.get("from"), body.get("to"), avoid=set(avoid))
+    watch = begin({"owner": owner, "from": trip["from"], "to": trip["to"], "vehicle": vehicle, "avoid": avoid,
+                   "road": trip["name"], "departure": iso(departure), "created_at": iso(now), "alerts": []}, now)
     head, detail = status_text(watch["told"])
     _log(watch, _alert("start", "info", "We're watching this trip", f"Right now: {head}. {detail}", now))
     return public(get_store().add("watch", watch))
@@ -533,7 +545,7 @@ def public(watch):
     v = vehicles.get(watch["vehicle"])
     return {
         **{k: watch.get(k) for k in ("id", "from", "to", "vehicle", "departure", "created_at", "stage", "checks",
-                                     "checked_at", "next_check_at", "error", "length_km")},
+                                     "checked_at", "next_check_at", "error", "length_km", "avoid", "road")},
         "vehicle_label": v["label"], "state": told["state"], "headline": head, "detail": detail,
         "leave_at": told["leave_at"], "window": told["window"], "ratings": told["ratings"],
         "drive_minutes": told["drive_minutes"], "improving": bool(watch.get("good_since")),

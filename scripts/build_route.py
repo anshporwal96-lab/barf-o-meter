@@ -70,7 +70,10 @@ def build(route_id):
     # 1. Road geometry from OSRM
     # "via_waypoints": route through every town, for roads where the shortest drive between the ends
     # takes another road (Narkanda -> Aut over Jalori, not via Mandi).
-    stops = wps if route.get("via_waypoints") else [wps[0], wps[-1]]
+    # A town marked "via": false is still placed on the road, but the route isn't forced through its point
+    # (a point in the town centre, off the highway, makes the router detour into town and back).
+    stops = ([w for i, w in enumerate(wps) if w.get("via", True) or i in (0, len(wps) - 1)]
+             if route.get("via_waypoints") else [wps[0], wps[-1]])
     ends = ";".join(f"{w['lon']},{w['lat']}" for w in stops)
     osrm = get_json(OSRM + ends + "?overview=full&geometries=geojson")
     pts = [(c[1], c[0]) for c in osrm["routes"][0]["geometry"]["coordinates"]]

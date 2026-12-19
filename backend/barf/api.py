@@ -126,7 +126,6 @@ def assess(body, max_stretches=None):
 
     store = get_store()
     advisories = [(a, ranges_on_trip(a, trip)) for a in store.list("advisory")]
-    advisories += seasonal_advisories(trip, departure.date())
     news_info = None
     if mode == "forecast":   # news and traveller reports describe today, not a replayed or sample day
         news_info = news.for_trip(trip, now)
@@ -134,6 +133,7 @@ def assess(body, max_stretches=None):
         reports = store.list("report")
     else:
         reports = []
+    advisories += seasonal_advisories(trip, departure.date(), news_info["items"] if news_info else ())
     advisories = [(a, r) for a, r in advisories if r]
     result = verdict(trip, stretches, wx, departure, vehicle, advisories, reports, now)
     result["wait_at"] = alternatives.wait_point(trip, result)

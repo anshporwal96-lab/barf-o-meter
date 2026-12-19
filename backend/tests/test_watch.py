@@ -198,6 +198,15 @@ class SavedTripTests(unittest.TestCase):
         self.assertEqual(self.call("DELETE", f"/watches/{trip['id']}")[0], 204)
         self.assertEqual(self.call("GET", "/watches")[1]["watches"], [])
 
+    def test_a_trip_on_another_road_is_watched_on_that_road(self):
+        status, usual = self.save(**{"from": "Jammu", "to": "Srinagar"})
+        status2, other = self.save(**{"from": "Jammu", "to": "Srinagar", "avoid": ["jammu-srinagar"]})
+        self.assertEqual((status, status2), (201, 201))     # a different road is a different trip
+        self.assertEqual(usual["avoid"], [])
+        self.assertIn("Pir Ki Gali", other["road"])     # Mughal Road
+        self.assertGreater(other["length_km"], usual["length_km"] + 50)
+        self.assertEqual(self.save(**{"from": "Jammu", "to": "Srinagar", "avoid": "jammu-srinagar"})[0], 400)  # already
+
     def test_people_only_see_and_change_their_own_trips(self):
         _, trip = self.save()
         self.assertEqual(self.call("GET", "/watches", who="someone else")[1]["watches"], [])

@@ -5,7 +5,7 @@
   "road_names": ["rishikesh-dehradun", "dehradun-rishikesh", "haridwar-dehradun"],
   "through_names": [],
   "elsewhere": [],
-  "news_query": "\"Rishikesh-Dehradun\" OR Doiwala highway fog",
+  "news_query": "\"Rishikesh-Dehradun\" OR \"Doiwala\" OR \"Dehradun fog\" OR \"Rishikesh traffic\"",
   "aliases": {},
   "tunnel_names": [],
   "note": "Road shape, road km and elevations are real (see 'source'). The 'shaded' and 'avalanche_prone' flags are demo assumptions, not official data: replace them with verified sources before real use.",

@@ -52,6 +52,9 @@ Resources:
           KeyType: HASH
         - AttributeName: sk
           KeyType: RANGE
+      TimeToLiveSpecification:      # shared forecast-cache items delete themselves after an hour
+        AttributeName: expires
+        Enabled: true
 
   ApiFunction:
     Type: AWS::Serverless::Function

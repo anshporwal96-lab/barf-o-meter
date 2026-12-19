@@ -2,6 +2,7 @@
   "id": "shimla-narkanda",
   "name": "Shimla → Narkanda (NH5)",
   "region": "Himachal Pradesh",
+  "speed_factor": 1.15,
   "road_names": ["shimla-narkanda", "narkanda-shimla", "shimla-kufri", "kufri-narkanda", "theog-narkanda", "shimla-theog"],
   "through_names": ["hindustan-tibet", "shimla-rampur", "rampur-shimla", "shimla-kinnaur", "nh-5", "nh 5", "nh5"],
   "elsewhere": ["rampur", "jalori", "kinnaur", "rohru", "chanshal", "khara patthar", "kharapatthar", "chopal", "jhakri", "kalpa", "reckong peo"],

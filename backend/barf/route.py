@@ -16,7 +16,8 @@ from dataclasses import dataclass, field, asdict
 
 ROUTES_DIR = os.path.join(os.path.dirname(__file__), "routes")
 STRETCH_KM = 3.0      # target length of one stretch
-MAX_STRETCHES = 60    # long trips get longer stretches, so one weather request stays small
+MAX_STRETCHES = 70    # long trips get longer stretches, so one weather request stays small
+PLAINS_WEIGHT = 0.35  # a plains km counts as a third of a mountain km when sharing out the stretches
 DEFAULT_FROM, DEFAULT_TO = "Manali", "Keylong"
 
 
@@ -114,12 +115,17 @@ def all_corridors():
 # ---------- the network ----------
 
 def _graph():
-    """place -> [(neighbour place, km, corridor id, from km, to km)] along each corridor."""
+    """place -> [(neighbour place, cost, corridor id, from km, to km)] along each corridor.
+
+    The cost is driving time (km / the road's speed factor), so trips take the usual highway: Shimla -> Manali
+    goes via Mandi, not over the narrow Jalori Pass, although both are about 280 km.
+    """
     g = {}
     for c in all_corridors():
         wps = c["waypoints"]
+        speed = c.get("speed_factor") or 1.0
         for a, b in zip(wps, wps[1:]):
-            d = abs(b["km"] - a["km"])
+            d = abs(b["km"] - a["km"]) / speed
             g.setdefault(a["name"], []).append((b["name"], d, c["id"], a["km"], b["km"]))
             g.setdefault(b["name"], []).append((a["name"], d, c["id"], b["km"], a["km"]))
     return g
@@ -152,7 +158,7 @@ def places():
 
 
 def plan_trip(frm=DEFAULT_FROM, to=DEFAULT_TO, avoid=()):
-    """Shortest road from one town to another, possibly over several corridors (never using those in `avoid`)."""
+    """Quickest road from one town to another, possibly over several corridors (never using those in `avoid`)."""
     g = _graph()
     if frm not in g or to not in g:
         raise NoRoute(f"Pick places from the list (got {frm!r} → {to!r})")
@@ -316,7 +322,6 @@ def build_stretches(trip, max_stretches=MAX_STRETCHES):
     """Split the trip into ~STRETCH_KM pieces that follow the road. Tunnels are one stretch each."""
     road = _road(trip)
     total = road[-1][2]
-    step = max(STRETCH_KM, total / max_stretches)
     named = ([(w["km"], w["name"]) for w in trip["waypoints"]]
              + [(t["from_km"], t["name"]) for t in trip["tunnels"]]
              + [(t["to_km"], t["name"]) for t in trip["tunnels"]])
@@ -327,6 +332,21 @@ def build_stretches(trip, max_stretches=MAX_STRETCHES):
     cuts[-1] = total
     named.sort()
 
+    # Plains roads count for less, so long trips keep short stretches in the mountains, where the weather changes
+    # every few km, and longer ones on the plains, where it doesn't (fog covers whole districts).
+    def weight(k0, k1):
+        return PLAINS_WEIGHT if _corridor_at(trip, (k0 + k1) / 2).get("speed_factor", 1.0) >= 1.8 else 1.0
+    weighted = sum((k1 - k0) * weight(k0, k1) for k0, k1 in zip(cuts, cuts[1:]))
+    step = max(STRETCH_KM, weighted / max_stretches)
+
+    def pieces(k0, k1):
+        if _covering(trip["tunnels"], (k0 + k1) / 2):
+            return 1
+        return max(1, math.ceil((k1 - k0) * weight(k0, k1) / step - 1e-9))
+    # Every gap between two towns rounds up to whole pieces, so a trip with many towns can overshoot the cap.
+    while sum(pieces(a, b) for a, b in zip(cuts, cuts[1:])) > max_stretches and step < total:
+        step *= 1.1
+
     stretches = []
     for k0, k1 in zip(cuts, cuts[1:]):
         mid = (k0 + k1) / 2
@@ -336,7 +356,7 @@ def build_stretches(trip, max_stretches=MAX_STRETCHES):
         after = [n for k, n in named if k >= k1 - 1e-6]
         a = before[-1] if before else trip["waypoints"][0]["name"]
         b = after[0] if after else trip["waypoints"][-1]["name"]
-        parts = 1 if tunnel else max(1, math.ceil((k1 - k0) / step - 1e-9))
+        parts = pieces(k0, k1)
         for i in range(parts):
             s0, s1 = _lerp(k0, k1, i / parts), _lerp(k0, k1, (i + 1) / parts)
             piece = _piece(road, s0, s1)

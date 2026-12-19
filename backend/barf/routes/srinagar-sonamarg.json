@@ -2,6 +2,7 @@
   "id": "srinagar-sonamarg",
   "name": "Srinagar → Sonamarg (NH1)",
   "region": "Jammu & Kashmir",
+  "speed_factor": 1.2,
   "road_names": ["srinagar-sonamarg", "sonamarg road", "srinagar-ganderbal", "ganderbal-sonamarg"],
   "through_names": ["srinagar-leh", "leh-srinagar", "srinagar-kargil", "kargil-srinagar", "nh-1", "nh 1", "nh1"],
   "elsewhere": ["zojila", "zoji la", "zoji-la", "drass", "dras", "kargil", "leh", "baltal", "mughal road", "gurez", "razdan", "sadhna", "machil"],

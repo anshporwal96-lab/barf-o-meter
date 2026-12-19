@@ -534,6 +534,9 @@ select {
   background: var(--yellow-soft); border: 1px solid #f6d89a; font-size: 0.92rem; color: var(--yellow-ink); }
 .wait-box > .ic { width: 20px; height: 20px; flex: none; margin-top: 1px; }
 .wait-box b { color: var(--ink); }
+.overnight { margin-top: 12px; display: flex; gap: 10px; align-items: flex-start; padding: 11px 14px; border-radius: 14px;
+  background: var(--accent-soft); color: var(--ink); font-size: 0.9rem; line-height: 1.45; }
+.overnight > .ic { width: 20px; height: 20px; flex: none; margin-top: 1px; color: var(--accent); }
 .avoid-note { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-size: 0.88rem;
   display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .avoid-note button { border: 0; background: none; color: inherit; text-decoration: underline; font: inherit; padding: 0; cursor: pointer; }

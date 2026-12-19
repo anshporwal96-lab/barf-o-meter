@@ -10,7 +10,7 @@ os.environ.pop("BEDROCK_MODEL_ID", None)
 
 from barf import hazards as hz  # noqa: E402
 from barf import vehicles  # noqa: E402
-from barf.advisories import parse_advisory, ranges_on_trip  # noqa: E402
+from barf.advisories import parse_advisory, ranges_on_trip, seasonal_advisories  # noqa: E402
 from barf.api import dispatch  # noqa: E402
 from barf.assess import assess_trip, etas  # noqa: E402
 from barf.news import read_headline  # noqa: E402
@@ -384,6 +384,98 @@ class NorthIndiaTests(unittest.TestCase):
         self.assertIn("jammu-srinagar", road["avoid"])
         self.assertIn(road["status"], ("go", "wait", "no_go"))
         self.assertTrue(all(p["to"] != "Srinagar" for p in a["places"]))
+
+    def test_news_of_an_early_opening_beats_the_usual_winter_dates(self):
+        from datetime import date
+        trip = plan_trip("Srinagar", "Leh")
+        shut = seasonal_advisories(trip, date(2027, 3, 20))
+        self.assertEqual([a["status"] for a, _ in shut], ["closed"])
+        opened = {"status": "open", "active": True, "published": "2027-03-19T10:00:00+05:30",
+                  "title": "Zojila Pass reopened for traffic", "ranges": shut[0][1]}
+        now = seasonal_advisories(trip, date(2027, 3, 20), [opened])
+        self.assertEqual([a["status"] for a, _ in now], ["caution"])
+        self.assertIn("reported open", now[0][0]["title"])
+
+    def test_long_trips_stop_for_the_night(self):
+        from barf.assess import drive_plan
+        stretches = build_stretches(plan_trip("Manali", "Leh"))
+        times, halts = drive_plan(stretches, datetime(2027, 6, 10, 6, 0), vehicles.get("hatchback"))
+        self.assertEqual(len(halts), 1)
+        self.assertIn(halts[0]["place"], {"Keylong", "Jispa", "Sarchu", "Pang"})
+        self.assertTrue(halts[0]["leave"].endswith("07:00"))
+        self.assertGreater(times[-1], datetime(2027, 6, 11, 7, 0))   # the last stretch is driven the next day
+        short = build_stretches(plan_trip("Delhi", "Manali"))
+        self.assertEqual(drive_plan(short, datetime(2027, 1, 10, 6, 0), vehicles.get("hatchback"))[1], [])
+
+    def test_news_on_the_new_roads_lands_at_the_right_place(self):
+        cs = all_corridors()
+        def where(title):
+            f = read_headline(title, cs)
+            return f and (f["status"], {(s["corridor"], round(s["from_km"]), round(s["to_km"])) for s in f["spans"]})
+        status, spans = where("Kiratpur-Manali highway blocked at Pandoh after landslide")
+        self.assertEqual(status, "closed")
+        [(cid, a, b)] = spans
+        self.assertEqual(cid, "chandigarh-bhuntar")
+        self.assertLess(b - a, 10)                               # at Pandoh, not the whole 253 km
+        self.assertEqual(where("Baralacha closed after snowfall")[0], "closed")
+        self.assertLess(max(b - a for _, a, b in where("Jalori Pass closed after fresh snowfall")[1]), 10)
+        self.assertEqual(where("Khardungla reopened")[0], "open")
+        fog = read_headline("Dense fog: visibility drops to zero in Karnal; vehicles crawl", cs)
+        self.assertEqual((fog["status"], fog["topic"]), ("caution", "Fog on the road"))
+        self.assertIsNone(read_headline("Fog, falling mercury raise hopes of bumper wheat crop in Karnal", cs))
+
+    def test_servers_share_forecasts(self):
+        from unittest import mock
+        from barf import weather, store
+
+        class Shared:          # stands in for the DynamoDB table
+            def __init__(self):
+                self.items = {}
+            def cache_get(self, keys):
+                return {k: self.items[k] for k in keys if k in self.items}
+            def cache_put(self, entries, keep_seconds):
+                self.items.update(entries)
+
+        shared, calls = Shared(), []
+        def fake_fetch(points, mode, days):
+            calls.append(len(points))
+            return [{"time": [], "lat": p["lat"]} for p in points]
+        pts = [{"lat": 32.0, "lon": 77.0, "elev": 2000}, {"lat": 32.2, "lon": 77.2, "elev": 3000}]
+        with mock.patch.object(store, "get_store", return_value=shared), mock.patch.object(weather, "fetch", fake_fetch):
+            weather._fc_cache.clear()
+            weather.fetch_forecast(pts, days=4)            # server 1 fetches and shares
+            weather._fc_cache.clear()                      # server 2 starts cold...
+            got = weather.fetch_forecast(pts, days=4)      # ...and reuses server 1's forecast
+            self.assertEqual(calls, [2])
+            self.assertEqual([g["lat"] for g in got], [32.0, 32.2])
+            weather._fc_cache.clear()
+            weather.fetch_forecast(pts, days=6)            # a longer forecast than was shared is fetched again
+            self.assertEqual(calls, [2, 2])
+        weather._fc_cache.clear()
+
+    def test_fog_is_a_vote_of_the_models(self):
+        def model(spread):
+            return {"time": ["2026-12-20T05:00"], "temperature_2m": [9.0], "dew_point_2m": [9.0 - spread],
+                    "wind_speed_10m": [3.0], "precipitation": [0.0]}
+        # ECMWF and ICON nearly saturated, GFS far too dry: the average says no fog, the vote says fog
+        series = {"time": ["2026-12-20T05:00"], "temperature_2m": [9.0], "dew_point_2m": [3.5], "wind_speed_10m": [3.0],
+                  "precipitation": [0.0], "models": {"ecmwf": model(0.2), "icon": model(0.4), "gfs": model(15.0)}}
+        self.assertTrue(hz.fog_likely(series, 0))
+        series["models"]["icon"] = model(4.0)
+        self.assertFalse(hz.fog_likely(series, 0))
+        midday = {**model(0.0), "time": ["2026-12-20T14:00"]}
+        self.assertFalse(hz.fog_likely(midday, 0))
+
+    def test_towns_with_the_same_name_are_not_mixed_up(self):
+        cs = all_corridors()
+        def roads(title):
+            found = read_headline(title, cs)
+            return {s["corridor"] for s in found["spans"]} if found else set()
+        self.assertEqual(roads("Srinagar-Jammu highway closed after heavy snowfall"), {"jammu-srinagar"})  # not Mughal Road
+        self.assertEqual(roads("Badrinath highway blocked near Srinagar Garhwal after landslide"), {"rishikesh-badrinath"})
+        self.assertEqual(roads("Mughal Road closed after fresh snowfall at Peer Ki Gali"), {"mughal-road"})
+        self.assertEqual(roads("Rampur Bushahr: NH-5 blocked near Jeori after landslide"), {"narkanda-reckong-peo"})
+        self.assertEqual(roads("Fog: accident on highway in Rampur, Moradabad"), set())
 
     def test_wait_point_is_the_last_town_before_trouble(self):
         from barf import alternatives

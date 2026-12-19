@@ -1,6 +1,7 @@
 """Where watched trips, advisories and reports are saved.
 
-On AWS (TABLE_NAME set): a DynamoDB table with partition key `pk` and sort key `sk`.
+On AWS (TABLE_NAME set): a DynamoDB table with partition key `pk` and sort key `sk`. It also holds the forecast
+cache that every Lambda server shares (pk "cache"), so a burst of visitors fetches each forecast once.
 Locally: a JSON file, so the app runs without any AWS account.
 """
 import json
@@ -99,6 +100,36 @@ class DynamoStore:
 
     def delete(self, kind, item_id):
         self.table.delete_item(Key={"pk": kind, "sk": item_id})
+
+    # ---- a cache every server shares: one Lambda's forecast serves the others ----
+    CACHE_PK = "cache"
+
+    def cache_get(self, keys):
+        """{key: (saved_at, value)} for the keys found. Values are stored zlib-compressed."""
+        import zlib
+        client = self.table.meta.client      # a resource's client converts Python values to DynamoDB types itself
+        out, pending = {}, [{"pk": self.CACHE_PK, "sk": k} for k in dict.fromkeys(keys)]
+        for _ in range(3):
+            todo, pending = pending, []
+            for i in range(0, len(todo), 100):
+                resp = client.batch_get_item(RequestItems={self.table.name: {
+                    "Keys": todo[i:i + 100], "ProjectionExpression": "sk, saved_at, val"}})
+                for it in resp.get("Responses", {}).get(self.table.name, []):
+                    raw = it["val"].value if hasattr(it["val"], "value") else it["val"]
+                    out[it["sk"]] = (float(it["saved_at"]), json.loads(zlib.decompress(raw)))
+                pending += resp.get("UnprocessedKeys", {}).get(self.table.name, {}).get("Keys", [])
+            if not pending:
+                break
+        return out
+
+    def cache_put(self, entries, keep_seconds):
+        """entries: {key: (saved_at, value)}. Items delete themselves (DynamoDB TTL on `expires`)."""
+        import zlib
+        with self.table.batch_writer(overwrite_by_pkeys=["pk", "sk"]) as batch:
+            for k, (at, value) in entries.items():
+                batch.put_item(Item={"pk": self.CACHE_PK, "sk": k, "saved_at": int(at),
+                                     "expires": int(at + keep_seconds),
+                                     "val": zlib.compress(json.dumps(value, separators=(",", ":")).encode(), 6)})
 
 
 _store = None

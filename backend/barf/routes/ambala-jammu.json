@@ -10,7 +10,7 @@
   "tunnel_names": [],
   "note": "Road shape, road km and elevations are real (see 'source'). The 'shaded' and 'avalanche_prone' flags are demo assumptions, not official data: replace them with verified sources before real use.",
   "via_waypoints": true,
-  "speed_factor": 2.5,
+  "speed_factor": 2.4,
   "source": "Road shape: OpenStreetMap contributors (ODbL), routed with OSRM. Elevation: NASA SRTM 30 m via OpenTopoData. Built by scripts/build_route.py.",
   "waypoints": [
     {"name": "Ambala", "lat": 30.37821, "lon": 76.77669, "leg": {"shaded": false, "avalanche_prone": false}, "km": 0.0, "elev": 275},

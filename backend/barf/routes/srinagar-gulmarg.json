@@ -2,6 +2,7 @@
   "id": "srinagar-gulmarg",
   "name": "Srinagar → Gulmarg",
   "region": "Jammu & Kashmir",
+  "speed_factor": 1.15,
   "road_names": ["tangmarg-gulmarg", "gulmarg road", "srinagar-gulmarg"],
   "through_names": [],
   "elsewhere": ["gurez", "razdan", "mughal road", "zojila", "kupwara", "machil", "sadhna", "doodhpathri", "yusmarg", "pahalgam"],

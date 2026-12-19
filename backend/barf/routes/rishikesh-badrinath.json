@@ -6,11 +6,11 @@
   "through_names": ["nh-7", "nh 7", "nh7", "nh-58", "nh 58"],
   "elsewhere": ["kedarnath", "gaurikund", "sonprayag", "gangotri", "yamunotri", "uttarkashi", "hemkund"],
   "news_query": "\"Badrinath highway\" OR \"Rishikesh-Badrinath\" OR Joshimath road OR Karnaprayag OR \"Badrinath National Highway\"",
-  "aliases": {},
+  "aliases": {"srinagar garhwal": "Srinagar (Garhwal)", "srinagar (garhwal)": "Srinagar (Garhwal)", "srinagar, garhwal": "Srinagar (Garhwal)", "srinagar in garhwal": "Srinagar (Garhwal)", "srinagar, uttarakhand": "Srinagar (Garhwal)", "srinagar (uttarakhand)": "Srinagar (Garhwal)", "garhwal's srinagar": "Srinagar (Garhwal)"},
   "tunnel_names": [],
   "note": "Road shape, road km and elevations are real (see 'source'). The 'shaded' and 'avalanche_prone' flags are demo assumptions, not official data: replace them with verified sources before real use.",
   "via_waypoints": true,
-  "speed_factor": 0.9,
+  "speed_factor": 1.2,
   "winter_closed": {"from": "11-20", "to": "04-30", "from_place": "Govindghat", "to_place": "Badrinath", "why": "The road to Badrinath beyond Govindghat is closed for winter after the temple closes (around 20 November) until it reopens in late April or May."},
   "source": "Road shape: OpenStreetMap contributors (ODbL), routed with OSRM. Elevation: NASA SRTM 30 m via OpenTopoData. Built by scripts/build_route.py.",
   "waypoints": [

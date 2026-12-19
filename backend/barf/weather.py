@@ -247,12 +247,55 @@ def fetch_forecast(points, days=3):
         got = {k: _fc_cache[k][2] for k in keys if k in _fc_cache and _fc_cache[k][1] >= days}
     missing = list(dict.fromkeys(k for k in keys if k not in got))
     if missing:
+        shared = _shared_get(missing, days, now)          # what another server fetched a few minutes ago
+        got.update(shared)
+        missing = [k for k in missing if k not in shared]
+    if missing:
         wx = fetch([{"lat": k[0], "lon": k[1], "elev": k[2]} for k in missing], "forecast", days=days)
         got.update(zip(missing, wx))
         with _fc_cache_lock:
             for k, series in zip(missing, wx):
                 _fc_cache[k] = (now, days, series)
+        _shared_put({k: (now, days, series) for k, series in zip(missing, wx)})
     return [got[k] for k in keys]
+
+
+def _shared_key(k):
+    return f"wx:{k[0]},{k[1]},{k[2]}"
+
+
+def _shared_get(keys, days, now):
+    """Forecasts other servers saved in the shared store (DynamoDB on AWS). Never fails a check."""
+    try:
+        from .store import get_store
+        store = get_store()
+        if not hasattr(store, "cache_get"):
+            return {}
+        found = store.cache_get([_shared_key(k) for k in keys])
+    except Exception as e:      # the cache is a shortcut, not a dependency
+        print(f"shared forecast cache unavailable: {e}")
+        return {}
+    out = {}
+    for k in keys:
+        hit = found.get(_shared_key(k))
+        if hit and now - hit[0] < CACHE_MINUTES * 60 and hit[1].get("days", 0) >= days:
+            out[k] = hit[1]["series"]
+    if out:
+        with _fc_cache_lock:
+            for k, series in out.items():
+                _fc_cache[k] = (found[_shared_key(k)][0], days, series)
+    return out
+
+
+def _shared_put(entries):
+    try:
+        from .store import get_store
+        store = get_store()
+        if hasattr(store, "cache_put"):
+            store.cache_put({_shared_key(k): (at, {"days": d, "series": s}) for k, (at, d, s) in entries.items()},
+                            CACHE_MINUTES * 60)
+    except Exception as e:
+        print(f"shared forecast cache not saved: {e}")
 
 
 def fetch(points, mode="forecast", day=None, days=3):

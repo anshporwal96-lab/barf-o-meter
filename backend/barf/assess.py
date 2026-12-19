@@ -21,6 +21,7 @@ ISSUE_INFO = {
     "snowed_in": ("🚧", "May still be snowed in", "Heavy snow fell in the last few days. Check the traffic police advisory or call 112 before you set off, and carry chains."),
     "black_ice": ("🧊", "Black ice", "Low gear, gentle throttle, no sudden braking. Ice eases late morning once sun reaches the road."),
     "visibility": ("🌫️", "Poor visibility", "Fog lights on, slow down and keep a long gap. Don't overtake."),
+    "fog": ("🌫️", "Fog likely", "Leave after the fog lifts (usually by 10–11 am), or drive slowly with fog lights on and a long gap."),
     "whiteout": ("🌨️", "Whiteout", "Don't drive into a whiteout. Wait somewhere safe until the snow and wind ease."),
     "wind": ("💨", "Strong crosswinds", "Slow down on exposed bends and bridges; hold the wheel (or bars) firmly."),
     "avalanche": ("🏔️", "Avalanche-prone conditions", "Don't stop under steep slopes. Follow official avalanche warnings; we don't predict avalanches."),
@@ -43,19 +44,77 @@ def _time_index(series):
     return {t: i for i, t in enumerate(series.get("time", []))}
 
 
+DAY_DRIVE_HOURS = 11       # most a driver should do in a day on these roads
+SPLIT_OVER_HOURS = 14      # trips longer than this are split into days with an overnight stop
+RESUME_HOUR = 7            # set off again at 07:00, once it's light
+
+
+def _hours(s, vehicle):
+    speed = TUNNEL_SPEED_KMH if s.tunnel else vehicle["speed_kmh"] * getattr(s, "speed_factor", 1.0)
+    return (s.km_end - s.km_start) / speed
+
+
+def overnight_stops(stretches, vehicle):
+    """Where to sleep on a trip too long for one day: [index of the stretch you stop after].
+
+    Each day ends at the last town with hotels before DAY_DRIVE_HOURS of driving (or the first one after, if
+    there is none in reach). Trips under SPLIT_OVER_HOURS are one day.
+    """
+    from .alternatives import towns
+    hours = [_hours(s, vehicle) for s in stretches]
+    if sum(hours) <= SPLIT_OVER_HOURS:
+        return []
+    stays = towns()["stays"] | towns()["camps"]      # tent camps at Sarchu and Pang are where Leh trips sleep
+    # A stop is possible after stretch i when it ends at a town (not halfway along a split stretch).
+    ends, cum = [], 0.0
+    for i, s in enumerate(stretches[:-1]):
+        cum += hours[i]
+        nxt = stretches[i + 1]
+        if not s.tunnel and s.to_place in stays and nxt.from_place == s.to_place:
+            ends.append((i, cum))
+    stops, start, total = [], 0.0, sum(hours)
+    while total - start > DAY_DRIVE_HOURS:
+        reach = [(i, c) for i, c in ends if start + 2 < c <= start + DAY_DRIVE_HOURS]
+        later = [(i, c) for i, c in ends if c > start + DAY_DRIVE_HOURS]
+        pick = reach[-1] if reach else (later[0] if later else None)
+        if not pick or total - pick[1] < 1:
+            break
+        stops.append(pick[0])
+        start = pick[1]
+    return stops
+
+
+def _resume_time(arrive):
+    """07:00 the next morning, or the same morning if you arrive after midnight with a night's sleep left."""
+    t = arrive.replace(hour=RESUME_HOUR, minute=0, second=0, microsecond=0)
+    while t < arrive + timedelta(hours=7):
+        t += timedelta(days=1)
+    return t
+
+
+def drive_plan(stretches, departure, vehicle):
+    """(time you reach the middle of each stretch, overnight stops [{place, km, arrive, leave}])."""
+    stops = set(overnight_stops(stretches, vehicle))
+    out, halts, t = [], [], departure
+    for i, s in enumerate(stretches):
+        h = _hours(s, vehicle)
+        out.append(t + timedelta(hours=h / 2))
+        t += timedelta(hours=h)
+        if i in stops:
+            leave = _resume_time(t)
+            halts.append({"place": s.to_place, "km": s.km_end, "after": i,
+                          "arrive": t.strftime("%Y-%m-%dT%H:%M"), "leave": leave.strftime("%Y-%m-%dT%H:%M")})
+            t = leave
+    return out, halts
+
+
 def etas(stretches, departure, vehicle):
-    """Time you reach the middle of each stretch, adding up the time spent on every stretch before it."""
-    out, t = [], departure
-    for s in stretches:
-        speed = TUNNEL_SPEED_KMH if s.tunnel else vehicle["speed_kmh"] * getattr(s, "speed_factor", 1.0)
-        hours = (s.km_end - s.km_start) / speed
-        out.append(t + timedelta(hours=hours / 2))
-        t += timedelta(hours=hours)
-    return out
+    """Time you reach the middle of each stretch, with a night's stop on trips too long for one day."""
+    return drive_plan(stretches, departure, vehicle)[0]
 
 
-WEATHER_TYPES = {"snow", "snowed_in", "likely_closed", "black_ice", "visibility", "whiteout", "wind", "avalanche", "cold"}
-NEEDS = {"visibility": "visibility"}   # the input a model must have to judge this hazard
+WEATHER_TYPES = {"snow", "snowed_in", "likely_closed", "black_ice", "visibility", "fog", "whiteout", "wind", "avalanche", "cold"}
+NEEDS = {"fog": "dew_point_2m"}   # the input a model must have to judge this hazard
 
 
 def weather_hazards(stretch, series, i, vehicle):
@@ -63,7 +122,7 @@ def weather_hazards(stretch, series, i, vehicle):
 
     A red warning that only one model (or none) supports on its own is shown as a caution,
     marked uncertain, instead of a firm red. So is a red that only one model can forecast at all
-    (visibility comes from GFS alone).
+    (visibility comes from GFS alone, so it counts as backed up by any model that has fog).
     """
     found = hz.assess_stretch(stretch, series, i, vehicle)
     models = series.get("models")
@@ -71,12 +130,21 @@ def weather_hazards(stretch, series, i, vehicle):
         return found
     per_model = {m: {h["type"]: h["level"] for h in hz.assess_stretch(stretch, ms, i, vehicle)}
                  for m, ms in models.items()}
+
+    def supports(m, h):
+        if LEVEL_RANK[per_model[m].get(h["type"], "green")] >= LEVEL_RANK[h["level"]]:
+            return True
+        # Low visibility (GFS only) is backed up by any model that has fog: dense fog for a red.
+        if h["type"] == "visibility":
+            return hz.fog_likely(models[m], i, dense=h["level"] == "red")
+        return False
+
     for h in found:
         if h["type"] not in WEATHER_TYPES:
             continue
-        need = NEEDS.get(h["type"], "temperature_2m")
-        able = [m for m, ms in models.items() if 0 <= i < len(ms[need]) and ms[need][i] is not None]
-        agree = [m for m in able if LEVEL_RANK[per_model[m].get(h["type"], "green")] >= LEVEL_RANK[h["level"]]]
+        need = NEEDS.get(h["type"], "dew_point_2m" if h["type"] == "visibility" else "temperature_2m")
+        able = [m for m, ms in models.items() if 0 <= i < len(ms.get(need) or []) and ms[need][i] is not None]
+        agree = [m for m in able if supports(m, h)]
         h["data"]["models_agree"], h["data"]["models_total"] = len(agree), len(able)
         weak = len(able) < 2 or len(agree) * 2 <= len(able)
         if weak:
@@ -153,6 +221,9 @@ def _summary(kind, hazards):
         return f"{_range_text([d['temp'] for d in data], ' °C')}; " + ", ".join(why[:3])
     if kind == "visibility":
         return f"Visibility down to about {min(d['visibility_m'] for d in data):,} m"
+    if kind == "fog":
+        return ("Dense fog" if any(d.get("dense") for d in data) else "Fog") + \
+            f" likely: {_range_text([d['temp'] for d in data], ' °C')}, air nearly saturated, little wind"
     if kind in ("whiteout", "wind"):
         return f"Gusts up to {max(d['gust_kmh'] for d in data)} km/h" + (" with snow falling" if kind == "whiteout" else "")
     if kind == "avalanche":
@@ -247,7 +318,7 @@ def _pack_list(results, issues, vehicle):
                   ("food", "🍫", "Food & warm water", "enough for a long wait")]
     if any(r["tunnel"] for r in results):
         items.append(("tunnel", "🚇", "Tunnel status", "check it's open before leaving"))
-    if kinds & {"visibility", "whiteout"}:
+    if kinds & {"visibility", "fog", "whiteout"}:
         items.append(("light", "🔦", "Fog lights & torch", "check they work"))
     if vehicle["id"] == "bike":
         items.append(("gloves", "🧤", "Windproof gloves", "face cover, spare socks"))
@@ -255,6 +326,18 @@ def _pack_list(results, issues, vehicle):
               ("glasses", "🕶️", "Sunglasses", "snow glare is blinding"),
               ("sos", "☎️", "Emergency 112", "district disaster helpline 1077")]
     return [{"id": i, "icon": e, "text": t, "detail": d} for i, e, t, d in items]
+
+
+def _arrival(stretches, departure, vehicle, halts):
+    t = departure + timedelta(hours=sum(_hours(s, vehicle) for s in stretches))
+    for h in halts:
+        t += timedelta(minutes=(_parse(h["leave"]) - _parse(h["arrive"])).total_seconds() / 60)
+    return t.strftime("%Y-%m-%dT%H:%M")
+
+
+def _parse(text):
+    from datetime import datetime
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M")
 
 
 def verdict(route, stretches, weather, departure, vehicle, advisories=(), reports=(), now=None):
@@ -289,7 +372,10 @@ def verdict(route, stretches, weather, departure, vehicle, advisories=(), report
             headline = f"Don't go. No safe window in the next {SEARCH_HOURS} hours."
 
     issues = group_issues(results, vehicle)
+    halts = drive_plan(stretches, departure, vehicle)[1]
     return {
+        "overnight": halts,
+        "arrival": (_arrival(stretches, departure, vehicle, halts)),
         "status": status,
         "headline": headline,
         "departure": departure.strftime("%Y-%m-%dT%H:%M"),

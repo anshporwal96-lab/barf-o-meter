@@ -73,6 +73,29 @@ def _profile(vehicle):
     return vehicle if isinstance(vehicle, dict) else vehicles.get(vehicle)
 
 
+FOG_HOURS = set(range(19, 24)) | set(range(0, 11))    # fog forms after dark and lifts by late morning
+
+
+def fog_likely(series, i, dense=False):
+    """Air within ~1 °C of saturation, wind under ~8 km/h, nothing falling, between evening and late morning.
+
+    On a blended forecast it's a vote: at least two models must show it on their own. Averaging would hide it,
+    because GFS's dew point runs several degrees too dry over the plains in winter.
+    """
+    models = series.get("models")
+    if models:
+        return sum(fog_likely(ms, i, dense) for ms in models.values()) >= 2
+    temp, dew = _val(series, "temperature_2m", i), _val(series, "dew_point_2m", i)
+    wind, rain = _val(series, "wind_speed_10m", i), _val(series, "precipitation", i) or 0
+    times = series.get("time") or []
+    if None in (temp, dew, wind) or not 0 <= i < len(times) or rain > 0.2:
+        return False
+    if int(times[i][11:13]) not in FOG_HOURS:
+        return False
+    spread, calm = (0.5, 5) if dense else (1.2, 8)
+    return temp - dew <= spread and wind <= calm
+
+
 def _hazard(kind, level, message, **data):
     return {"type": kind, "level": level, "message": message, "data": data}
 
@@ -173,6 +196,14 @@ def assess_stretch(stretch, series, i, vehicle="hatchback"):
     if vis is not None and vis < vy:
         hazards.append(_hazard("visibility", "red" if vis < vr else "yellow",
                                f"Visibility about {vis:,.0f} m.", visibility_m=round(vis)))
+    elif fog_likely(series, i):
+        # Only GFS forecasts visibility. Radiation fog (the plains' winter fog) needs nearly saturated, calm,
+        # dry air at night or early morning, which every model forecasts: so all three can judge it.
+        dense = fog_likely(series, i, dense=True)
+        hazards.append(_hazard("fog", "yellow",
+                               ("Dense fog likely" if dense else "Fog likely")
+                               + f" (air nearly saturated, little wind, about {temp:.0f} °C).",
+                               dense=dense, temp=round(temp, 1)))
     gust = _val(series, "wind_gusts_10m", i)
     snow_now = _val(series, "snowfall", i) or 0
     if gust is not None and gust >= THRESHOLDS["blowing_snow_gust_kmh"] and snow_now >= 0.5:

@@ -37,6 +37,7 @@ const ICONS = {
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3m.1 4h.01"/>',
   tunnel: '<path d="M2 21h20M3.5 21v-9a8.5 8.5 0 0 1 17 0v9"/><path d="M8 21v-8a4 4 0 0 1 8 0v8"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
   pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
   flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
@@ -101,7 +102,7 @@ function ic(name, cls = "") {
   return `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.alert}</svg>`;
 }
 const HAZARD_IC = {
-  snow: "snow", snowed_in: "ban", likely_closed: "ban", black_ice: "ice", visibility: "fog", whiteout: "blizzard", wind: "wind", avalanche: "avalanche",
+  snow: "snow", snowed_in: "ban", likely_closed: "ban", black_ice: "ice", visibility: "fog", fog: "fog", whiteout: "blizzard", wind: "wind", avalanche: "avalanche",
   cold: "cold", official: "shield", news: "news", report: "users", data: "help", tunnel: "tunnel",
 };
 const PACK_IC = {
@@ -585,6 +586,7 @@ function renderVerdict(r) {
   $("verdict-headline").textContent = head;
   $("verdict-sub").textContent = sub;
   const watched = state.watches.some((w) => w.stage === "active" && w.from === r.trip.from && w.to === r.trip.to &&
+    (w.avoid || []).join() === [...state.avoid].sort().join() &&
     w.vehicle === v.id && w.departure === dep);
   if (r.data_mode === "forecast" && !watched && new Date(dep) > new Date()) {
     action += `<button type="button" class="verdict-action soft" data-watch="1">${ic("bell")}Watch this trip</button>`;
@@ -601,6 +603,7 @@ function renderVerdict(r) {
     ["thermo", st.min_temp != null ? `${Math.round(st.min_temp)} °C` : "–", "coldest on the way"],
     ["alert", `${st.counts.red + st.counts.closed} of ${r.stretches.length}`, "stretches red"],
   ].map(([i, b, s]) => `<div class="stat">${ic(i)}<div><b>${esc(b)}</b><span>${esc(s)}</span></div></div>`).join("");
+  renderOvernight(r);
   $("verdict-source").innerHTML = ic("info") + esc(
     `Data: ${r.data_source}` + (r.data_mode === "forecast" ? ` · ${plural(r.news_used, "road news item")} used` : "") +
     (r.uncertain_count ? ` · models disagree on ${plural(r.uncertain_count, "warning")}` : "") +
@@ -768,6 +771,15 @@ $("option-kinds").querySelectorAll("button").forEach((b) => b.addEventListener("
 }));
 applyOptionKinds();
 
+function renderOvernight(r) {
+  const halts = r.overnight || [];
+  if (!halts.length) { $("overnight").innerHTML = ""; return; }
+  const nights = halts.map((h) => `<b>${esc(h.place)}</b> (arrive ${esc(dayTime(h.arrive))}, set off ${esc(dayTime(h.leave))})`);
+  $("overnight").innerHTML = `<div class="overnight">${ic("moon")}<span>Too long for one day, so we've planned
+    ${halts.length === 1 ? "a night" : `${halts.length} nights`} at ${nights.join(" and ")}. You'd reach
+    ${esc(r.trip.to)} about <b>${esc(dayTime(r.arrival))}</b>, and every stretch is checked for the hour you'd really be there.</span></div>`;
+}
+
 function renderWait(r) {
   const w = r.wait_at;
   if (!w) { $("wait-box").innerHTML = ""; return; }
@@ -821,7 +833,7 @@ async function loadOptions(body, r, force = false) {
     const a = await api("POST", "/alternatives", { ...body, kinds, main_status: r.status });
     if (token !== state.optionsToken) return;
     const groups = [];
-    if (wantRoads) groups.push(["Other roads to " + a.to, a.roads, `There's no other road to ${a.to} in our data.`]);
+    if (wantRoads) groups.push(["Other roads to " + a.to, a.roads, `No other road to ${a.to} in our data that isn't far longer.`]);
     if (wantPlaces) groups.push(["Nearby places instead", a.places, `No other place near ${a.to} that we cover.`]);
     box.innerHTML = groups.map(([title, list, none]) => `<div class="options-group"><h4>${esc(title)}</h4>${
       list.length ? list.map(optionCard).join("") : `<div class="options-empty">${esc(none)}</div>`}</div>`).join("");
@@ -980,7 +992,7 @@ function tripCard(w) {
         <div class="trip-kicker">${ic(icon)}${esc(label)}</div>
         <h3>${esc(w.headline)}</h3>
         <p class="trip-detail">${esc(w.detail)}</p>
-        <div class="trip-what">${ic(w.vehicle)}<span><b>${esc(w.from)} → ${esc(w.to)}</b> · ${esc(dayTime(w.departure))} · ${esc(w.vehicle_label)} · ${Math.round(w.length_km)} km, ${esc(duration(w.drive_minutes))}</span></div>
+        <div class="trip-what">${ic(w.vehicle)}<span><b>${esc(w.from)} → ${esc(w.to)}</b> · ${esc(dayTime(w.departure))} · ${esc(w.vehicle_label)} · ${Math.round(w.length_km)} km, ${esc(duration(w.drive_minutes))}${(w.avoid || []).length && w.road ? ` · <i>by ${esc(w.road)}</i>` : ""}</span></div>
         <div class="road-strip" title="Your road, ~3 km at a time">${roadStrip(w.ratings)}</div>
         ${w.improving ? `<p class="trip-note">${ic("clock")}Looking better. We'll confirm once it has held for an hour.</p>` : ""}
         ${w.error ? `<p class="trip-note warn">${ic("eyeOff")}Last check failed, trying again at ${esc(hhmm(w.next_check_at))}. ${esc(w.error)}</p>`
@@ -1051,7 +1063,8 @@ async function watchTrip() {
   label.innerHTML = `<span class="spinner"></span>First look at your road…`;
   showError("");
   try {
-    await api("POST", "/watches", { from: $("from").value, to: $("to").value, departure: $("departure").value, vehicle: state.vehicle });
+    await api("POST", "/watches", { from: $("from").value, to: $("to").value, departure: $("departure").value, vehicle: state.vehicle,
+      avoid: state.avoid });
     await loadWatches();
     if (state.result) renderVerdict(state.result);
     toast("Saved. We're watching your road.", "bell");

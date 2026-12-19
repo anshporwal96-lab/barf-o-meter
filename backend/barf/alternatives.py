@@ -26,7 +26,7 @@ def towns():
     if _towns is None:
         with open(os.path.join(HERE, "towns.json"), encoding="utf-8") as f:
             raw = json.load(f)
-        _towns = {"spots": set(raw["spots"]), "stays": set(raw["stays"])}
+        _towns = {"spots": set(raw["spots"]), "stays": set(raw["stays"]), "camps": set(raw.get("camps", []))}
     return _towns
 
 
