@@ -8,7 +8,20 @@
 >
 > **Team:** [anshporwal96-lab](https://github.com/anshporwal96-lab) and [srishtivma](https://github.com/srishtivma).
 
-![Barf-o-Meter screenshot](docs/screenshot.png)
+![Barf-o-Meter replaying the real snowstorm that shut the Jammu–Srinagar highway on 23 January 2026: "Don't go", where to wait, the other road and the red stretches on the map](docs/screenshots/2-storm-verdict.jpg)
+
+**No snow today?** Open the live site and tap **Replay a real storm** at the top: Manali → Keylong on 5 Dec 2026 (Atal Tunnel shut, 800 vehicles rescued) or Jammu → Srinagar on 23 Jan 2026 (highway shut, 3,000 vehicles stranded). It checks that day's real weather and shows what Barf-o-Meter would have told you.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/1-plan-a-trip.jpg" alt="Planning a trip: from, to, time and vehicle, with the two real-storm buttons"><br><sub><b>Plan a trip</b> between any of 152 towns, pick your vehicle, or replay a real storm.</sub></td>
+<td width="50%"><img src="docs/screenshots/3-when-and-what.jpg" alt="When to leave strip, warnings with times and places, and the road's height profile"><br><sub><b>When to leave and what to watch for:</b> every warning says where and at what time you'd meet it.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/4-alerts-while-you-sleep.jpg" alt="Storm demo: a night of forecasts and headlines turning into four phone messages"><br><sub><b>Messages while you sleep:</b> 20 checks overnight, 4 messages, and you never open the app.</sub></td>
+<td width="50%"><img src="docs/screenshots/5-on-a-phone.jpg" alt="On a phone: the verdict and the Safer options card"><br><sub><b>On a phone:</b> the verdict, where to wait and safer places to go instead.</sub></td>
+</tr>
+</table>
 
 ---
 
@@ -75,8 +88,11 @@ Rules that keep it trustworthy:
 
 Every trip card shows the current answer, the road as a coloured strip, when it was last checked, and every message, with a one-tap **Switch to 13:00**.
 
+### Replay a real storm
+Two buttons at the top of the planner replay days when roads really closed, with that day's real weather (Open-Meteo archive) and no news, so the verdict comes from the forecast alone: **Manali → Keylong, 5 Dec 2026** gives *Don't go* (fresh snow and avalanche-prone slopes before the Atal Tunnel) and offers Solang Nala instead; **Jammu → Srinagar, 23 Jan 2026** gives *Don't go* (whiteout, road likely closed) and says to wait at Udhampur.
+
 ### Try the storm demo
-No storm in the forecast today? The page has a **storm demo**: you save Manali → Keylong for 10:00 and go to bed, and in under a minute you watch a night of changing forecasts and headlines arrive as messages on a phone. The weather and headlines are made up and labelled so; the alert logic is exactly the code that runs for real trips. It takes 20 checks and sends 4 messages: *Leave by 11:00 → Don't leave at 10:00 → Road closed → Safe to leave from 13:00*.
+No storm in the forecast today? The page also has a **storm demo**: you save Manali → Keylong for 10:00 and go to bed, and in under a minute you watch a night of changing forecasts and headlines arrive as messages on a phone. The weather and headlines are made up and labelled so; the alert logic is exactly the code that runs for real trips. It takes 20 checks and sends 4 messages: *Leave by 11:00 → Don't leave at 10:00 → Road closed → Safe to leave from 13:00*.
 
 ### Vehicle types
 The same road means different risks for different vehicles. Each type has its own fresh-snow and crosswind limits, mountain speed (which changes *when* you reach each stretch), and rules:
@@ -108,13 +124,13 @@ Our approach: advisories and news headlines are converted to km ranges on every 
 
 ```mermaid
 flowchart LR
-  U[Traveller's browser<br/>Amplify Hosting] -->|HTTPS| G[API Gateway<br/>HTTP API]
-  G --> L[AWS Lambda<br/>API + risk engine]
+  U[Traveller's browser<br/>Amplify Hosting] -->|HTTPS, rate-limited| G[API Gateway<br/>HTTP API]
+  G --> L[AWS Lambda<br/>API, risk engine,<br/>safer options]
   E[EventBridge<br/>every 5 min] --> C[AWS Lambda<br/>trip checker]
-  L & C -->|hourly forecast| W[(Open-Meteo)]
+  L & C -->|3-model hourly forecast| W[(Open-Meteo)]
   L & C -->|road headlines| N[(Google News RSS)]
-  L -->|read advisories| B[Amazon Bedrock]
-  L & C <--> D[(DynamoDB<br/>watched trips, advisories, reports)]
+  L -.->|optional: read notices| B[Amazon Bedrock]
+  L & C <--> D[(DynamoDB<br/>trips, advisories, reports,<br/>shared forecast cache)]
   C -->|alerts| T[Telegram Bot API]
   T -->|/start, /stop| C
 ```
@@ -124,7 +140,7 @@ flowchart LR
 | **Lambda** (API) | Saves trips, splits routes, applies the hazard rules, finds the best departure time |
 | **Lambda** (checker) + **EventBridge** | Every 5 minutes, re-checks each trip that is due (every 30 minutes, or at once after a new official notice), records any message and sends it to Telegram |
 | **API Gateway (HTTP API)** | Public API for the web app, rate-limited (10 requests a second in all, 2 a second for route checks) so bots can't run up the bill |
-| **DynamoDB** | Watched trips with their messages, official advisories and traveller reports |
+| **DynamoDB** | Watched trips with their messages, official advisories and traveller reports, plus a forecast cache every Lambda server shares (items expire after an hour), so a rush of visitors fetches each forecast once |
 | **Amazon Bedrock** *(optional, off in the live demo)* | Turns free-text official notices into structured closures on the route. Set `BedrockModelId` to switch it on; until then a keyword reader does the job, and it is also the fallback if Bedrock fails. Our new AWS account isn't cleared for Bedrock yet, so the live demo uses the keyword reader. |
 | **Amplify Hosting** | Hosts the web app |
 
@@ -292,7 +308,7 @@ template.yaml     AWS SAM template
 - **Phone messages need Telegram.** Without it, messages only show on the web page (a pop-up and, if allowed, a browser notification). SMS is not built yet.
 - **Run locally, trips are only watched while the server is running** (and the laptop is awake). The page warns when a trip hasn't been checked for 90 minutes. Deployed to AWS, the checker runs around the clock.
 - **No accounts.** Your trips are tied to a random id in this browser: clear the browser's storage and you lose them.
-- **Free weather limits:** Open-Meteo's free tier is for non-commercial use and allows about 10,000 point-lookups a day. Forecasts are cached for 50 minutes on a ~4 km grid and, on AWS, shared between servers through DynamoDB (items delete themselves after an hour), so a rush of visitors fetches each forecast once. A public launch would need Open-Meteo's paid plan.
+- **Free weather limits:** Open-Meteo's free tier is for non-commercial use and allows about 600 calls a minute and 10,000 a day, where every point of a request counts. To stay inside it, forecasts are fetched on an ~11 km grid in 300 m height bands (the models' own grids are 11-25 km), with each stretch's temperature corrected for its own height; the full 8 days are fetched once and reused for 90 minutes; and on AWS every server shares them through DynamoDB. If the service is still busy, the app shows the last forecast it has (up to 6 hours old) and says so, rather than nothing. A public launch would need Open-Meteo's paid plan.
 - **The road shape is real, the hazard flags are not (yet).** All 32 roads follow OpenStreetMap, with road km and elevations from a terrain model (Copernicus 90 m for the first 6, NASA SRTM 30 m for the rest) and tunnels found automatically. Some towns that the highway bypasses (Chenani, Ramban, Anantnag) are placed at the nearest point on the highway. The `shaded` and `avalanche_prone` flags are **demo assumptions**, not official data.
 - **Road news is read from headlines, not official feeds.** It can miss a closure or misread a headline, so every item links to its article and expires after 24 hours. Google News may rate-limit busy servers; the app then keeps the last headlines it had.
 - **Thresholds are starting points**, checked against three winters (see *How accurate is it?*), not a validated safety standard.

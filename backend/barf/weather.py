@@ -23,6 +23,9 @@ FORECAST_VARS = [
     "temperature_2m", "dew_point_2m", "precipitation", "rain", "snowfall", "snow_depth",
     "freezing_level_height", "visibility", "wind_speed_10m", "wind_gusts_10m",
 ]
+# What a live request asks for. Open-Meteo counts every 10 values per model as one call, so "rain" is not
+# requested: it is precipitation minus the snow's water (7 cm of snow is about 10 mm of water).
+REQUEST_VARS = [v for v in FORECAST_VARS if v != "rain"]
 # The archive has fewer variables (no visibility / freezing level); missing ones are handled as None.
 ARCHIVE_VARS = [
     "temperature_2m", "dew_point_2m", "precipitation", "rain", "snowfall", "snow_depth",
@@ -36,9 +39,12 @@ CORE_VARS = ["temperature_2m", "precipitation", "snowfall", "wind_speed_10m"]
 MODELS = ["ecmwf_ifs025", "gfs_seamless", "icon_seamless"]
 MODEL_NAMES = {"ecmwf_ifs025": "ECMWF", "gfs_seamless": "GFS", "icon_seamless": "ICON"}
 
-# Forecast models update at most hourly, and every stretch counts towards Open-Meteo's daily limit.
-# So trips on the same road share one forecast for a while, however often they are checked.
-CACHE_MINUTES = 50
+# The models behind these forecasts run every 6 hours (ECMWF, GFS) or 3 hours (ICON), and every point
+# counts towards Open-Meteo's per-minute and daily limits. So a forecast is reused for 90 minutes, and when
+# the service is busy or the day's limit is used up, a forecast up to 6 hours old is used (and labelled)
+# rather than showing nothing.
+CACHE_MINUTES = 90
+STALE_HOURS = 6
 _fc_cache, _fc_cache_lock = {}, threading.Lock()
 
 
@@ -102,12 +108,19 @@ def _request(url, points, variables, extra):
     return data if isinstance(data, list) else [data]
 
 
+def _rain_from(precip, snow):
+    """Rain (mm) = precipitation minus the water in the snow (snowfall cm / 0.7), for each hour."""
+    return [None if p is None else round(max(0.0, p - (sn or 0) / 0.7), 2) for p, sn in zip(precip, snow)]
+
+
 def _to_series(item):
     hourly = item.get("hourly", {})
     series = {"time": hourly.get("time", []), "elevation": item.get("elevation")}
     n = len(series["time"])
     for v in FORECAST_VARS:
         series[v] = hourly.get(v) or [None] * n
+    if "rain" not in hourly and hourly.get("precipitation"):
+        series["rain"] = _rain_from(series["precipitation"], series["snowfall"])
     return series
 
 
@@ -127,6 +140,8 @@ def _to_blended_series(item, models):
         for v in FORECAST_VARS:
             arr = hourly.get(f"{v}_{m}")
             s[v] = arr if arr and any(x is not None for x in arr) else [None] * n
+        if f"rain_{m}" not in hourly:
+            s["rain"] = _rain_from(s["precipitation"], s["snowfall"])
         if any(x is not None for x in s["temperature_2m"]):
             per_model[m] = s
     if not per_model:
@@ -217,18 +232,47 @@ def describe(series_list, mode):
         near = list(dict.fromkeys(s["calibrated"]["station"] for s in series_list if s.get("calibrated")))
         if near:
             text += ", temperatures corrected near " + (", ".join(near[:-1]) + " and " + near[-1] if len(near) > 1 else near[0])
+        stale = next((s["stale_since"] for s in series_list if s.get("stale_since")), None)
+        if stale:
+            text += f". The weather service is busy, so this is the forecast we fetched at {stale}"
         return text
     return None
 
 
-GRID_DEG = 0.04          # forecast points snap to a ~4 km grid (finer than any model's own grid)...
-GRID_ELEV_M = 50         # ...and the road height to 50 m, so trips that share road share forecasts
-MIN_DAYS = 4             # today and tomorrow's trips; longer requests are slower, so ask only for what is needed
+GRID_DEG = 0.1           # forecast points snap to a ~11 km grid: the models' own grids are 11-25 km here...
+GRID_ELEV_M = 300        # ...and to 300 m height bands; each stretch's own height is then corrected below
+LAPSE_C_PER_M = 0.0065   # air cools ~6.5 °C per km of height (the same correction Open-Meteo applies)
+MIN_DAYS = 8             # always the whole 5-day planning range (+ the trip itself): up to 14 days costs one call
+                         # per point either way, and a shorter forecast would be refetched for every later day
 
 
 def _grid(p):
     return (round(round(p["lat"] / GRID_DEG) * GRID_DEG, 4), round(round(p["lon"] / GRID_DEG) * GRID_DEG, 4),
             None if p.get("elev") is None else int(round(p["elev"] / GRID_ELEV_M) * GRID_ELEV_M))
+
+
+def _at_height(series, elev, stale_since=None):
+    """A copy of a grid point's forecast for a stretch at its own height: temperature and dew point move by
+    the lapse rate for the difference (at most 150 m, about 1 °C). The cached series is never changed."""
+    base = series.get("elevation")
+    dz = 0 if elev is None or base is None else elev - base
+    if not dz and not stale_since:
+        return series
+
+    def shift(s):
+        out = dict(s)
+        if dz:
+            for v in ("temperature_2m", "dew_point_2m"):
+                out[v] = [None if x is None else round(x - LAPSE_C_PER_M * dz, 2) for x in s.get(v) or []]
+            out["elevation"] = elev
+        return out
+
+    out = shift(series)
+    if series.get("models"):
+        out["models"] = {m: shift(ms) for m, ms in series["models"].items()}
+    if stale_since:
+        out["stale_since"] = stale_since
+    return out
 
 
 def fetch_forecast(points, days=3):
@@ -241,30 +285,68 @@ def fetch_forecast(points, days=3):
     days = max(MIN_DAYS, days)
     keys = [_grid(p) for p in points]
     now = time.time()
+    fresh_s, stale_s = CACHE_MINUTES * 60, STALE_HOURS * 3600
     with _fc_cache_lock:
-        for k in [k for k, v in _fc_cache.items() if now - v[0] > CACHE_MINUTES * 60]:
+        for k in [k for k, v in _fc_cache.items() if now - v[0] > stale_s]:
             del _fc_cache[k]
-        got = {k: _fc_cache[k][2] for k in keys if k in _fc_cache and _fc_cache[k][1] >= days}
+        got = {k: _fc_cache[k][2] for k in keys
+               if k in _fc_cache and _fc_cache[k][1] >= days and now - _fc_cache[k][0] < fresh_s}
     missing = list(dict.fromkeys(k for k in keys if k not in got))
     if missing:
         shared = _shared_get(missing, days, now)          # what another server fetched a few minutes ago
         got.update(shared)
         missing = [k for k in missing if k not in shared]
+    stale_since = None
     if missing:
-        wx = fetch([{"lat": k[0], "lon": k[1], "elev": k[2]} for k in missing], "forecast", days=days)
-        got.update(zip(missing, wx))
-        with _fc_cache_lock:
-            for k, series in zip(missing, wx):
-                _fc_cache[k] = (now, days, series)
-        _shared_put({k: (now, days, series) for k, series in zip(missing, wx)})
-    return [got[k] for k in keys]
+        try:
+            wx = _fetch_patiently([{"lat": k[0], "lon": k[1], "elev": k[2]} for k in missing], days)
+        except WeatherError:
+            # The service is busy or the day's limit is used up: an older forecast beats no forecast.
+            old = _stale(missing, days, now)
+            if len(old) < len(missing):
+                raise
+            got.update({k: v[1] for k, v in old.items()})
+            stale_since = time.strftime("%H:%M", time.localtime(min(v[0] for v in old.values())))
+        else:
+            got.update(zip(missing, wx))
+            with _fc_cache_lock:
+                for k, series in zip(missing, wx):
+                    _fc_cache[k] = (now, days, series)
+            _shared_put({k: (now, days, series) for k, series in zip(missing, wx)})
+    return [_at_height(got[k], p.get("elev"), stale_since) for k, p in zip(keys, points)]
+
+
+def _fetch_patiently(points, days):
+    """Fetch, and if only the per-minute limit was hit and the next minute is near, wait for it once."""
+    try:
+        return fetch(points, "forecast", days=days)
+    except WeatherError as e:
+        wait = 61 - time.time() % 60
+        if "minutely" not in str(e).lower() or wait > 18:
+            raise
+        time.sleep(wait)
+        return fetch(points, "forecast", days=days)
+
+
+def _stale(keys, days, now):
+    """{key: (saved_at, series)} up to STALE_HOURS old, from this server or the shared store."""
+    out = {}
+    with _fc_cache_lock:
+        for k in keys:
+            hit = _fc_cache.get(k)
+            if hit and hit[1] >= days and now - hit[0] < STALE_HOURS * 3600:
+                out[k] = (hit[0], hit[2])
+    rest = [k for k in keys if k not in out]
+    if rest:
+        out.update(_shared_get(rest, days, now, max_age=STALE_HOURS * 3600, with_time=True))
+    return out
 
 
 def _shared_key(k):
     return f"wx:{k[0]},{k[1]},{k[2]}"
 
 
-def _shared_get(keys, days, now):
+def _shared_get(keys, days, now, max_age=None, with_time=False):
     """Forecasts other servers saved in the shared store (DynamoDB on AWS). Never fails a check."""
     try:
         from .store import get_store
@@ -278,8 +360,10 @@ def _shared_get(keys, days, now):
     out = {}
     for k in keys:
         hit = found.get(_shared_key(k))
-        if hit and now - hit[0] < CACHE_MINUTES * 60 and hit[1].get("days", 0) >= days:
-            out[k] = hit[1]["series"]
+        if hit and now - hit[0] < (max_age or CACHE_MINUTES * 60) and hit[1].get("days", 0) >= days:
+            out[k] = (hit[0], hit[1]["series"]) if with_time else hit[1]["series"]
+    if with_time:
+        return out
     if out:
         with _fc_cache_lock:
             for k, series in out.items():
@@ -293,7 +377,7 @@ def _shared_put(entries):
         store = get_store()
         if hasattr(store, "cache_put"):
             store.cache_put({_shared_key(k): (at, {"days": d, "series": s}) for k, (at, d, s) in entries.items()},
-                            CACHE_MINUTES * 60)
+                            STALE_HOURS * 3600)
     except Exception as e:
         print(f"shared forecast cache not saved: {e}")
 
@@ -304,10 +388,10 @@ def fetch(points, mode="forecast", day=None, days=3):
     points: list of {"lat", "lon"}; day: a date, required for replay mode.
     """
     if mode == "forecast":
-        url, variables = FORECAST_URL, FORECAST_VARS
+        url, variables = FORECAST_URL, REQUEST_VARS
         extra = {"past_days": 3, "forecast_days": days}
         try:
-            items = _request(url, points, variables, {**extra, "models": ",".join(MODELS)})
+            items = _request(url, points, REQUEST_VARS, {**extra, "models": ",".join(MODELS)})
             return calibrate(points, [_to_blended_series(it, MODELS) for it in items])
         except WeatherError as e:
             if "limit" in str(e).lower():

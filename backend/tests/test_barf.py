@@ -1,6 +1,7 @@
 """Run with:  cd backend && python -m unittest discover -s tests -v"""
 import os
 import tempfile
+import time
 import unittest
 from datetime import datetime
 
@@ -449,9 +450,35 @@ class NorthIndiaTests(unittest.TestCase):
             self.assertEqual(calls, [2])
             self.assertEqual([g["lat"] for g in got], [32.0, 32.2])
             weather._fc_cache.clear()
-            weather.fetch_forecast(pts, days=6)            # a longer forecast than was shared is fetched again
+            weather.fetch_forecast(pts, days=10)           # a longer forecast than was shared is fetched again
             self.assertEqual(calls, [2, 2])
         weather._fc_cache.clear()
+
+    def test_a_busy_weather_service_falls_back_to_the_last_forecast(self):
+        from unittest import mock
+        from barf import weather
+        pts = [{"lat": 32.0, "lon": 77.0, "elev": 2000}]
+        series = {"time": ["2026-12-20T08:00"], "elevation": 2100, "temperature_2m": [0.0], "dew_point_2m": [-2.0]}
+        weather._fc_cache.clear()
+        weather._fc_cache[weather._grid(pts[0])] = (time.time() - 3 * 3600, 8, series)   # 3 hours old
+        def busy(*a, **k):
+            raise weather.WeatherError("Daily API request limit exceeded")
+        with mock.patch.object(weather, "fetch", busy), mock.patch.object(weather, "_shared_get", lambda *a, **k: {}):
+            [got] = weather.fetch_forecast(pts, days=4)
+            self.assertIn("stale_since", got)
+            self.assertIn("busy", weather.describe([{**got, "models": {"ecmwf_ifs025": {}}}], "forecast"))
+            self.assertAlmostEqual(got["temperature_2m"][0], 0.65)    # 100 m lower than the grid point: warmer
+            self.assertEqual(series["temperature_2m"], [0.0])          # the cached forecast is untouched
+            weather._fc_cache.clear()
+            with self.assertRaises(weather.WeatherError):             # nothing to fall back on: say so
+                weather.fetch_forecast(pts, days=4)
+        weather._fc_cache.clear()
+
+    def test_rain_is_worked_out_from_precipitation_and_snow(self):
+        from barf import weather
+        self.assertEqual(weather._rain_from([10.0, 5.0, None], [7.0, 0.0, 1.0]), [0.0, 5.0, None])
+        self.assertNotIn("rain", weather.REQUEST_VARS)
+        self.assertLessEqual(len(weather.REQUEST_VARS), 9)
 
     def test_fog_is_a_vote_of_the_models(self):
         def model(spread):

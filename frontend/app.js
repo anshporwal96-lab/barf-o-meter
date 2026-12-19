@@ -533,6 +533,22 @@ async function check() {
 }
 $("check-btn").addEventListener("click", check);
 
+// =============== replay a real storm ===============
+// For judges and first visitors on a calm day: the real weather of a day the road really closed, in one click.
+document.querySelectorAll(".storm-chip").forEach((b) => b.addEventListener("click", async () => {
+  const d = b.dataset;
+  setMode("replay");
+  $("replay-date").value = d.day;
+  $("from").value = d.from;
+  $("to").value = d.to;
+  state.avoid = [];
+  await loadTrip();
+  $("departure").value = `${d.day}T${d.time}`;
+  await check();
+  $("mode-hint").innerHTML = `${ic("info")}<span><b>What really happened:</b> ${esc(d.what)} This check uses only that day's real weather, no news.</span>`;
+  $("verdict").scrollIntoView({ behavior: "smooth", block: "start" });
+}));
+
 function joinWords(list) {
   return list.length <= 1 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
 }
@@ -819,7 +835,10 @@ async function loadOptions(body, r, force = false) {
   state.lastBody = body;
   const box = $("options-body");
   const wantRoads = state.optionKinds.roads, wantPlaces = state.optionKinds.places;
-  if (!wantRoads && !wantPlaces) { box.innerHTML = ""; return; }
+  if (!wantRoads && !wantPlaces) {
+    box.innerHTML = `<div class="options-empty">Switch on <b>Other roads</b> or <b>Nearby places</b> above to see safer choices.</div>`;
+    return;
+  }
   const kinds = [wantRoads && "roads", wantPlaces && "places"].filter(Boolean);
   if (r.status === "go" && !force) {
     box.innerHTML = `<div class="options-empty">Your road looks fine for this time, so we haven't looked for others.
