@@ -140,10 +140,15 @@ const WATCHER = (() => {
   } catch { return "this-browser"; }
 })();
 
+// Official notices override the forecast for everyone, so only the team adds them: open the page with #admin.
+const ADMIN = location.hash === "#admin";
+const adminKey = () => { try { return sessionStorage.getItem("barf.adminKey") || ""; } catch { return ""; } };
+
 async function api(method, path, body) {
   const res = await fetch(API + path, {
     method,
-    headers: { "x-watcher": WATCHER, ...(body ? { "content-type": "application/json" } : {}) },
+    headers: { "x-watcher": WATCHER, ...(body ? { "content-type": "application/json" } : {}),
+      ...(ADMIN && adminKey() ? { "x-admin-key": adminKey() } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (res.status === 429) throw new Error("Lots of people are checking right now. Please try again in a few seconds.");
@@ -410,7 +415,30 @@ function fillPlaceSelect(sel, list, value, network) {
         .join("") + "</optgroup>")
     .join("");
   sel.value = value;
+  // the search box beside it offers the same towns (only the reachable ones for "To")
+  $(`${sel.id}-list`).innerHTML = list.filter((p) => network == null || p.network === network)
+    .map((p) => `<option value="${esc(p.name)}">${esc(p.region)}</option>`).join("");
+  syncTownFinders();
 }
+
+// =============== type-to-search towns ===============
+function syncTownFinders() {
+  ["from", "to"].forEach((id) => { if (document.activeElement !== $(`${id}-find`)) $(`${id}-find`).value = $(id).value; });
+}
+["from", "to"].forEach((id) => {
+  const box = $(`${id}-find`), sel = $(id);
+  const pick = () => {
+    const want = box.value.trim().toLowerCase();
+    const opt = [...$(`${id}-list`).options].find((o) => o.value.toLowerCase() === want);
+    if (opt && opt.value !== sel.value) { sel.value = opt.value; sel.dispatchEvent(new Event("change")); }
+    return !!opt;
+  };
+  box.addEventListener("focus", () => { box.placeholder = sel.value; box.value = ""; });   // empty, so every town is listed
+  box.addEventListener("input", pick);
+  box.addEventListener("change", pick);
+  box.addEventListener("blur", () => { pick(); box.placeholder = ""; box.value = sel.value; });
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Escape") box.blur(); });
+});
 
 function refreshPlaceSelects(from, to) {
   const net = state.places.find((p) => p.name === from)?.network;
@@ -430,6 +458,7 @@ function showEmpty() {
 
 let tripToken = 0;
 async function loadTrip() {
+  syncTownFinders();
   const from = $("from").value, to = $("to").value;
   const token = ++tripToken;
   $("trip-line").innerHTML = `<span class="fact">Finding the road…</span>`;
@@ -503,6 +532,8 @@ function setMode(mode) {
   state.mode = mode;
   $("data-mode").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x.dataset.mode === mode));
   $("replay-wrap").hidden = mode !== "replay";
+  $("back-live").hidden = mode !== "replay";
+  $("check-btn").hidden = mode === "replay";
   $("mode-hint").innerHTML = `${ic("info")}<span>${esc(MODE_HINT[mode])}</span>`;
 }
 $("data-mode").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
@@ -548,6 +579,14 @@ document.querySelectorAll(".storm-chip").forEach((b) => b.addEventListener("clic
   $("mode-hint").innerHTML = `${ic("info")}<span><b>What really happened:</b> ${esc(d.what)} This check uses only that day's real weather, no news.</span>`;
   $("verdict").scrollIntoView({ behavior: "smooth", block: "start" });
 }));
+
+// After a replay, one click returns to planning a real trip (tomorrow 10:00, live forecast).
+function backToLive() {
+  setMode("forecast");
+  $("departure").value = defaultDeparture();
+  loadTrip();             // redraws the road without the replayed answer
+}
+$("back-live").addEventListener("click", () => { backToLive(); toast("Back to the live forecast", "refresh"); });
 
 function joinWords(list) {
   return list.length <= 1 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
@@ -914,8 +953,8 @@ async function loadAdvisories() {
     ? items.slice().reverse().map((a) => `<li>
         ${statusBadge(a.status)}
         <div>${esc(a.text)}<div class="meta">${a.ranges && a.ranges.length ? `On your route: ${esc(rangeText(a.ranges))}` : esc(a.warning || "Not on this trip")}${a.valid_until ? ` · until ${esc(dayTime(a.valid_until))}` : ""}</div></div>
-        <button class="x" data-id="${esc(a.id)}" title="Remove this notice" aria-label="Remove this notice">${ic("x")}</button></li>`).join("")
-    : `<li class="empty-row">No official notices added. When present, they override the forecast.</li>`;
+        ${ADMIN ? `<button class="x" data-id="${esc(a.id)}" title="Remove this notice" aria-label="Remove this notice">${ic("x")}</button>` : ""}</li>`).join("")
+    : `<li class="empty-row">No official notices right now. When there are, they override the forecast.</li>`;
   $("advisories").querySelectorAll(".x").forEach((b) =>
     b.addEventListener("click", async () => {
       await api("DELETE", `/advisories/${b.dataset.id}`);
@@ -929,6 +968,7 @@ async function loadAdvisories() {
 
 $("advisory-form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  try { sessionStorage.setItem("barf.adminKey", $("admin-key").value); } catch {}
   try {
     const a = await api("POST", "/advisories", { text: $("advisory-text").value, valid_until: $("advisory-until").value || null });
     $("advisory-text").value = "";
@@ -987,8 +1027,9 @@ const seen = {
 };
 const freshAlerts = new Set();   // arrived during this visit: marked "New" on the card
 
+const STRIP_WORD = { green: "clear", yellow: "caution", red: "not safe", closed: "closed" };
 function roadStrip(ratings) {
-  return (ratings || []).map((r) => `<i class="${esc(r)}"></i>`).join("");
+  return (ratings || []).map((r) => `<i class="${esc(r)}" title="${esc(STRIP_WORD[r] || r)}"></i>`).join("");
 }
 
 function alertRow(a) {
@@ -1081,6 +1122,12 @@ async function watchTrip() {
   btn.disabled = true;
   label.innerHTML = `<span class="spinner"></span>First look at your road…`;
   showError("");
+  if (state.mode === "replay") {           // a replayed past day can't be watched: plan the real trip instead
+    backToLive();
+    toast("Switched back to the live forecast for tomorrow 10:00. Pick your time and save again.", "info", 6000);
+    btn.disabled = false; label.innerHTML = idle;
+    return;
+  }
   try {
     await api("POST", "/watches", { from: $("from").value, to: $("to").value, departure: $("departure").value, vehicle: state.vehicle,
       avoid: state.avoid });
@@ -1350,10 +1397,15 @@ $("demo-play").addEventListener("click", async () => {
 });
 
 // =============== start ===============
-(async function init() {
+function defaultDeparture() {
   const start = new Date(Date.now() + 864e5);
   start.setHours(10, 0, 0, 0);
-  $("departure").value = localIso(start);
+  return localIso(start);
+}
+
+(async function init() {
+  $("departure").value = defaultDeparture();
+  if (ADMIN) { $("add-notice").hidden = false; $("admin-key").value = adminKey(); }
   const lastWeek = new Date(Date.now() - 7 * 864e5);
   $("replay-date").value = localIso(lastWeek).slice(0, 10);
   setMode("forecast");
@@ -1370,7 +1422,8 @@ $("demo-play").addEventListener("click", async () => {
     renderVehicles();
     loadWatches();
     loadTelegram();
-    setInterval(loadWatches, POLL_SECONDS * 1000);
+    // Only while the page is in front and there's a saved trip to watch: a background tab costs nothing.
+    setInterval(() => { if (!document.hidden && state.watches && state.watches.length) loadWatches(); }, POLL_SECONDS * 1000);
     await loadTrip();
   } catch (err) {
     showError(`Could not reach the API at "${API}": ${err.message}`);

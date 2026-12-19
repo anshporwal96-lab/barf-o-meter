@@ -53,7 +53,8 @@ class Handler(SimpleHTTPRequestHandler):
             status, payload = 400, {"error": "Body must be JSON"}
         else:
             path, _, qs = self.path.partition("?")
-            status, payload = dispatch(method, path, body, parse_query(qs), self.headers.get("x-watcher"))
+            status, payload = dispatch(method, path, body, parse_query(qs), self.headers.get("x-watcher"),
+                                       self.headers.get("x-admin-key"))
         data = b"" if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("content-type", "application/json")

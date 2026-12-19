@@ -5,9 +5,11 @@ Modes:
   replay   - a real past day, from Open-Meteo's historical archive (for backtesting a known storm)
   sample   - a built-in synthetic storm scenario that works offline (clearly labelled in the UI)
 """
+import gzip
 import json
 import math
 import os
+import socket
 import threading
 import time
 import urllib.error
@@ -67,13 +69,31 @@ def _get_once(full, timeout):
         except Exception:
             raise WeatherError(f"Weather service error (HTTP {e.code})") from e
     except urllib.error.URLError as e:
+        if isinstance(e.reason, (TimeoutError, socket.timeout)):
+            raise WeatherError(SLOW) from e
         raise WeatherError(f"Could not reach the weather service: {e.reason}") from e
+    except (TimeoutError, socket.timeout) as e:          # the answer started but never finished
+        raise WeatherError(SLOW) from e
+    except (OSError, ValueError) as e:                   # a dropped connection or a garbled answer
+        raise WeatherError(f"The weather service sent a broken answer ({type(e).__name__})") from e
     if isinstance(data, dict) and data.get("error"):
         raise WeatherError(data.get("reason", "Weather service error"))
     return data
 
 
-def _get(url, params, timeout=25):
+# The page's server must answer within 29 seconds, so one slow answer can't use it all up:
+# wait at most 15 s, and retry once (9 s) only after a quick failure, never after a slow one.
+FIRST_TIMEOUT_S, RETRY_TIMEOUT_S = 15, 9
+SLOW = "The weather service took too long to answer"
+
+
+def _final(err):
+    """Errors where trying again straight away can't help."""
+    text = str(err).lower()
+    return "limit" in text or "too long" in text
+
+
+def _get(url, params, timeout=FIRST_TIMEOUT_S):
     full = url + "?" + urllib.parse.urlencode(params)
     with _cache_lock:
         hit = _cache.get(full)
@@ -82,10 +102,10 @@ def _get(url, params, timeout=25):
     try:
         data = _get_once(full, timeout)
     except WeatherError as e:
-        if "limit" in str(e).lower():
+        if _final(e):
             raise
-        time.sleep(1.5)            # one retry for a busy moment at the weather service
-        data = _get_once(full, timeout)
+        time.sleep(1.0)            # one retry for a busy moment at the weather service
+        data = _get_once(full, RETRY_TIMEOUT_S)
     with _cache_lock:
         if len(_cache) > 60:
             _cache.pop(min(_cache, key=lambda k: _cache[k][0]))
@@ -394,12 +414,15 @@ def fetch(points, mode="forecast", day=None, days=3):
             items = _request(url, points, REQUEST_VARS, {**extra, "models": ",".join(MODELS)})
             return calibrate(points, [_to_blended_series(it, MODELS) for it in items])
         except WeatherError as e:
-            if "limit" in str(e).lower():
+            if _final(e):
                 raise
             # Fall back to Open-Meteo's single default model below.
     elif mode == "replay":
         if day is None:
             raise WeatherError("Pick a date to replay")
+        saved = _replay_saved(points, day)
+        if saved is not None:
+            return saved
         url, variables = ARCHIVE_URL, ARCHIVE_VARS
         extra = {"start_date": (day - timedelta(days=3)).isoformat(),
                  "end_date": (day + timedelta(days=1)).isoformat()}
@@ -410,7 +433,70 @@ def fetch(points, mode="forecast", day=None, days=3):
         items = _request(url, points, variables, extra)
     except WeatherError as first_error:
         # If the service rejects a variable, retry with the bare minimum before giving up.
-        if "limit" in str(first_error).lower():
+        if _final(first_error):
             raise
         items = _request(url, points, CORE_VARS, extra)
-    return [_to_series(it) for it in items]
+    series = [_to_series(it) for it in items]
+    if mode == "replay":
+        _replay_save(points, day, series)
+    return series
+
+
+# ---------- past weather never changes ----------
+# A replayed day's weather is final once the archive has settled (a week), so it is kept: in memory, in the shared
+# store (30 days), and for the storm buttons on the page in replays.json.gz, which ships with the code. Those
+# buttons then answer at once and work even when the weather service is down.
+REPLAY_FINAL_DAYS = 7
+REPLAY_KEEP_S = 30 * 86400
+_replay_mem, _replay_bundle = {}, None
+
+
+def _replay_key(p, day):
+    elev = None if p.get("elev") is None else int(round(p["elev"]))
+    return f"rp:{p['lat']:.4f},{p['lon']:.4f},{elev}|{day.isoformat()}"
+
+
+def _bundle():
+    global _replay_bundle
+    if _replay_bundle is None:
+        path = os.path.join(os.path.dirname(__file__), "replays.json.gz")
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                _replay_bundle = json.load(f)
+        except FileNotFoundError:
+            _replay_bundle = {}
+    return _replay_bundle
+
+
+def _replay_saved(points, day):
+    keys = [_replay_key(p, day) for p in points]
+    got = {k: _replay_mem.get(k) or _bundle().get(k) for k in keys}
+    missing = [k for k, v in got.items() if v is None]
+    if missing:
+        try:
+            from .store import get_store
+            store = get_store()
+            if hasattr(store, "cache_get"):
+                for k, (_, series) in store.cache_get(missing).items():
+                    got[k] = _replay_mem[k] = series
+        except Exception as e:      # a shortcut, not a dependency
+            print(f"shared replay cache unavailable: {e}")
+    if any(got[k] is None for k in keys):
+        return None
+    return [got[k] for k in keys]
+
+
+def _replay_save(points, day, series_list):
+    from datetime import date
+    if (date.today() - day).days < REPLAY_FINAL_DAYS:
+        return
+    entries = {_replay_key(p, day): s for p, s in zip(points, series_list)}
+    _replay_mem.update(entries)
+    try:
+        from .store import get_store
+        store = get_store()
+        if hasattr(store, "cache_put"):
+            now = time.time()
+            store.cache_put({k: (now, s) for k, s in entries.items()}, REPLAY_KEEP_S)
+    except Exception as e:
+        print(f"shared replay cache unavailable: {e}")

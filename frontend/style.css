@@ -136,7 +136,9 @@ select {
 }
 .field-label .ic { width: 15px; height: 15px; color: var(--accent); }
 .trip-bar select, .trip-bar input { height: 50px; }
-.trip-bar select { font-weight: 600; font-size: 1.05rem; }
+.trip-bar select, .trip-bar .town-find { font-weight: 600; font-size: 1.05rem; }
+.town-find { background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234f6982' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat right 12px center / 16px; padding-right: 38px; }
+.town-find::-webkit-calendar-picker-indicator { opacity: 0; }
 .trip-bar input { font-size: 0.95rem; }
 .swap {
   height: 50px; width: 44px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--tint);
@@ -591,6 +593,9 @@ footer .fine { font-size: 0.78rem; }
 .road-strip i { flex: 1; border-radius: 3px; background: var(--line-2); transition: background .4s; }
 .road-strip i.green { background: var(--green); } .road-strip i.yellow { background: var(--yellow); }
 .road-strip i.red { background: var(--red); } .road-strip i.closed { background: var(--closed); }
+/* patterns as well as colours, for colour-blind travellers: caution dotted, not safe striped, closed solid dark */
+.road-strip i.yellow { background-image: radial-gradient(rgba(0,0,0,.28) 1px, transparent 1.3px); background-size: 4px 4px; }
+.road-strip i.red { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.55) 0 2px, transparent 2px 5px); }
 .trip-note { display: flex; gap: 8px; margin: 12px 0 0; font-size: 0.87rem; color: var(--green-ink); }
 .trip-note .ic { margin-top: 2px; }
 .trip-note.warn { color: var(--yellow-ink); }

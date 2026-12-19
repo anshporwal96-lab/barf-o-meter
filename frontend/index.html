@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Barf-o-Meter · Save your trip once, we'll watch the road</title>
   <meta name="description" content="Save your Himalayan road trip once. We keep checking snow, ice and closures on your road, and alert you only when your plan needs to change.">
+  <meta property="og:title" content="Barf-o-Meter: we watch your Himalayan road for snow">
+  <meta property="og:description" content="Save your trip once. We check snow, ice and closures on every stretch of your road and alert you only when your plan should change.">
+  <meta property="og:image" content="https://main.d29asnbav94r7h.amplifyapp.com/og.jpg">
+  <meta property="og:url" content="https://main.d29asnbav94r7h.amplifyapp.com/">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%230c2a4a'/%3E%3Cstop offset='1' stop-color='%231d6fd8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cg stroke='white' stroke-width='4' stroke-linecap='round' fill='none'%3E%3Cpath d='M32 12v40M14.7 22l34.6 20M14.7 42l34.6-20'/%3E%3Cpath d='M26 15l6 5 6-5M26 49l6-5 6 5' stroke-width='3'/%3E%3C/g%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -27,7 +33,7 @@
         </span>
         <span>
           <span class="brand-name">Barf-o-Meter</span>
-          <span class="brand-tag">We watch the road for you</span>
+          <span class="brand-tag"><span lang="hi">barf = बर्फ, snow</span> · We watch the road for you</span>
         </span>
       </a>
       <div class="top-chips">
@@ -83,12 +89,16 @@
       <div class="trip-bar">
         <label class="field f-from">
           <span class="field-label"><i data-ic="pin"></i>From</span>
-          <select id="from"></select>
+          <input type="text" class="town-find" id="from-find" list="from-list" autocomplete="off" spellcheck="false" aria-label="From: type a town">
+          <datalist id="from-list"></datalist>
+          <select id="from" hidden></select>
         </label>
         <button id="swap" class="swap" type="button" title="Swap from and to" aria-label="Swap from and to"><i data-ic="swap"></i></button>
         <label class="field f-to">
           <span class="field-label"><i data-ic="flag"></i>To</span>
-          <select id="to"></select>
+          <input type="text" class="town-find" id="to-find" list="to-list" autocomplete="off" spellcheck="false" aria-label="To: type a town">
+          <datalist id="to-list"></datalist>
+          <select id="to" hidden></select>
         </label>
         <label class="field f-when">
           <span class="field-label"><i data-ic="clock"></i>Leaving at</span>
@@ -119,12 +129,13 @@
 
       <div class="once">
         <span class="once-title">Not ready to save it?</span>
-        <div class="seg" id="data-mode" role="radiogroup" aria-label="Weather for a one-off check">
+        <div class="seg" id="data-mode" role="radiogroup" aria-label="Weather for a one-off check" hidden>
           <button type="button" data-mode="forecast" aria-pressed="true">Live forecast</button>
           <button type="button" data-mode="replay" aria-pressed="false">Past day</button>
         </div>
         <label class="replay" id="replay-wrap" hidden><span>Day</span><input type="date" id="replay-date"></label>
         <button class="ghost" id="check-btn" type="button"><span class="check-text">Check it once</span></button>
+        <button class="ghost" id="back-live" type="button" hidden><i data-ic="refresh"></i>Back to the live forecast</button>
         <p class="mode-hint" id="mode-hint"></p>
       </div>
     </section>
@@ -280,10 +291,11 @@
 
         <div class="sub-head"><h4><i data-ic="shield"></i>Official notices</h4></div>
         <ul id="advisories" class="feed"></ul>
-        <details class="add-notice">
+        <details class="add-notice" id="add-notice" hidden>
           <summary><i data-ic="plus"></i>Add an official notice by hand</summary>
-          <p class="hint">Paste a police, PWD or district notice. It's placed on every road it mentions and overrides the forecast.</p>
+          <p class="hint">Team only. Paste a police, PWD or district notice. It's placed on every road it mentions and overrides the forecast for everyone.</p>
           <form id="advisory-form" class="stack">
+            <label class="field"><span class="field-label">Admin key</span><input type="password" id="admin-key" autocomplete="off" required></label>
             <textarea id="advisory-text" rows="3" placeholder="e.g. Manali-Leh highway closed beyond Solang Nala due to fresh snowfall." required></textarea>
             <div class="row">
               <label class="field"><span class="field-label">Valid until (optional)</span><input type="datetime-local" id="advisory-until"></label>

@@ -1,5 +1,9 @@
 # ❄️ Barf-o-Meter
 
+[![tests](https://github.com/anshporwal96-lab/barf-o-meter/actions/workflows/tests.yml/badge.svg)](https://github.com/anshporwal96-lab/barf-o-meter/actions/workflows/tests.yml) [![MIT licence](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+
+*"Barf" is Hindi for snow (बर्फ).*
+
 **Save your trip once. We'll watch the road.** Barf-o-Meter keeps checking snow, ice and closures on *your* road through the Indian Himalayas, and tells you only when your plan needs to change.
 
 > Built for **Winter Hacks** (WeMakeDevs × AWS Builder Center, Bharat Builds Tour).
@@ -7,6 +11,13 @@
 > **🌐 Try it live: https://main.d29asnbav94r7h.amplifyapp.com** (runs on AWS Lambda, API Gateway, DynamoDB, EventBridge and Amplify in Mumbai)
 >
 > **Team:** [anshporwal96-lab](https://github.com/anshporwal96-lab) and [srishtivma](https://github.com/srishtivma).
+
+### 60-second tour for judges
+1. Open the **[live site](https://main.d29asnbav94r7h.amplifyapp.com)** and tap **Manali → Keylong** under *Replay a real storm*. You get the real weather of 5 Dec 2026, when the Atal Tunnel road shut, and the answer *Don't go*, with the red stretches on the map and safer places nearby.
+2. Tap **Back to the live forecast**, pick any two of 152 towns (type to search) and a vehicle, and tap **Check it once** for today's answer from three weather models.
+3. Tap **Watch this trip**. A timer on AWS re-checks it every 30 minutes and messages you only when the plan should change.
+4. Scroll to **Storm night demo** to see a night of forecasts and headlines turn into four messages.
+5. Read **How accurate is it?** below for the three-winter check, and **Known limitations** for what it can't do yet.
 
 ![Barf-o-Meter replaying the real snowstorm that shut the Jammu–Srinagar highway on 23 January 2026: "Don't go", where to wait, the other road and the red stretches on the map](docs/screenshots/2-storm-verdict.jpg)
 
@@ -50,12 +61,12 @@ That matters most for people who **have to** travel: a Lahaul resident taking a 
    - ❄️ **Fresh snow on the road:** forecast snowfall plus freezing level vs road altitude, with thresholds that depend on your vehicle
    - 🧊 **Black ice:** a wet road (melt, rain or near-saturated air) followed by a freeze, worse on shaded stretches
    - 🌫️ **Fog, visibility and whiteout:** fog when at least two of the three models show calm, nearly saturated air between evening and late morning (GFS alone forecasts visibility, and its dew point runs too dry over the plains, so averaging would hide the fog); low visibility; snow with strong gusts
-   - 🏔️ **Avalanche-favourable conditions:** heavy fresh snow or rain on snow, *only on avalanche-prone stretches*
+   - 🏔️ **Avalanche-favourable conditions:** heavy fresh snow or rain on snow, *only on stretches we mark as avalanche-prone* (our own estimate for now, and the app says so on screen)
    - 🥶 **Severe cold:** wind chill, in case you get stuck
    - 💨 **Strong crosswinds:** for tall vans, buses, trucks and two-wheelers
-   - 📢 **Official advisories:** closures and "4×4 only" orders, which **override the forecast**
+   - 📢 **Official advisories:** closures and "4×4 only" orders, which **override the forecast**. Only the team can add or remove them (an admin key, on the page at `#admin`), so nobody can "close" a road for everyone
    - 📰 **Road news, automatically:** recent headlines about each road are read and placed on the route (closed / 4×4 only / reopened / caution); the newest wins and they expire after 24 hours
-   - 🚗 **Traveller reports:** fade with age (half-life 3 hours), used when you leave within 6 hours
+   - 🚗 **Traveller reports:** fade with age (half-life 3 hours), used when you leave within 6 hours. One "blocked" report only warns; the stretch turns red when a second browser reports the same place within 3 hours. Each browser can send 3 reports an hour, and DynamoDB deletes reports after 12 hours
 
    - 🚫 **Passes shut every winter:** Zojila, Baralacha La and Tanglang La (Manali-Leh), Pir Ki Gali (Mughal Road) and the road to Badrinath are treated as closed in their usual winter months. A recent headline that the pass has reopened beats the usual dates, and a closure in the news counts even outside them
    - 🌙 **Overnight stops:** a trip of more than 14 hours of driving is split into days of at most 11 hours, with a night at the last town (or summer tent camp) in reach. Every stretch after it is checked for the next day, when you'd really be there
@@ -140,7 +151,7 @@ flowchart LR
 | **Lambda** (API) | Saves trips, splits routes, applies the hazard rules, finds the best departure time |
 | **Lambda** (checker) + **EventBridge** | Every 5 minutes, re-checks each trip that is due (every 30 minutes, or at once after a new official notice), records any message and sends it to Telegram |
 | **API Gateway (HTTP API)** | Public API for the web app, rate-limited (10 requests a second in all, 2 a second for route checks) so bots can't run up the bill |
-| **DynamoDB** | Watched trips with their messages, official advisories and traveller reports, plus a forecast cache every Lambda server shares (items expire after an hour), so a rush of visitors fetches each forecast once |
+| **DynamoDB** | Watched trips with their messages, official advisories and traveller reports, plus a forecast cache every Lambda server shares, so a rush of visitors fetches each forecast once. Items delete themselves (TTL): forecasts after 6 hours, reports after 12, notices a day after they end |
 | **Amazon Bedrock** *(optional, off in the live demo)* | Turns free-text official notices into structured closures on the route. Set `BedrockModelId` to switch it on; until then a keyword reader does the job, and it is also the fallback if Bedrock fails. Our new AWS account isn't cleared for Bedrock yet, so the live demo uses the keyword reader. |
 | **Amplify Hosting** | Hosts the web app |
 
@@ -258,6 +269,8 @@ sam deploy --guided
 
 - Stack name `barf-o-meter`, region `ap-south-1`.
 - `TelegramBotToken`: your bot's token, or leave it empty to turn Telegram off. `BedrockModelId`: a model or inference-profile ID enabled in that region, or empty to use the keyword parser.
+- `AdminKey`: a long random secret. Adding or removing an official notice needs it (open the page with `#admin` at the end of the address). Left empty, nobody can add notices on AWS.
+- `SiteOrigin`: your Amplify address; only that page may call the API from a browser.
 - Answer **y** to letting SAM create IAM roles, **y** to "may not have authorization defined" (the API is public, like the page), and **y** to saving the answers. Later deploys are just `sam deploy`.
 - Copy the `ApiUrl` it prints at the end.
 
@@ -309,11 +322,13 @@ template.yaml     AWS SAM template
 - **Run locally, trips are only watched while the server is running** (and the laptop is awake). The page warns when a trip hasn't been checked for 90 minutes. Deployed to AWS, the checker runs around the clock.
 - **No accounts.** Your trips are tied to a random id in this browser: clear the browser's storage and you lose them.
 - **Free weather limits:** Open-Meteo's free tier is for non-commercial use and allows about 600 calls a minute and 10,000 a day, where every point of a request counts. To stay inside it, forecasts are fetched on an ~11 km grid in 300 m height bands (the models' own grids are 11-25 km), with each stretch's temperature corrected for its own height; the full 8 days are fetched once and reused for 90 minutes; and on AWS every server shares them through DynamoDB. If the service is still busy, the app shows the last forecast it has (up to 6 hours old) and says so, rather than nothing. A public launch would need Open-Meteo's paid plan.
-- **The road shape is real, the hazard flags are not (yet).** All 32 roads follow OpenStreetMap, with road km and elevations from a terrain model (Copernicus 90 m for the first 6, NASA SRTM 30 m for the rest) and tunnels found automatically. Some towns that the highway bypasses (Chenani, Ramban, Anantnag) are placed at the nearest point on the highway. The `shaded` and `avalanche_prone` flags are **demo assumptions**, not official data.
+- **The road shape is real, the hazard flags are not (yet).** All 32 roads follow OpenStreetMap, with road km and elevations from a terrain model (Copernicus 90 m for the first 6, NASA SRTM 30 m for the rest) and tunnels found automatically. Some towns that the highway bypasses (Chenani, Ramban, Anantnag) are placed at the nearest point on the highway. The `shaded` and `avalanche_prone` flags are **our own estimates**, not official data, and the app says so whenever it warns about avalanche conditions.
 - **Road news is read from headlines, not official feeds.** It can miss a closure or misread a headline, so every item links to its article and expires after 24 hours. Google News may rate-limit busy servers; the app then keeps the last headlines it had.
 - **Thresholds are starting points**, checked against three winters (see *How accurate is it?*), not a validated safety standard.
 - **Mountain forecasts are coarse.** Model grids are kilometres wide, so valleys can differ. Averaging three models helps, but snowfall still comes from the models' coarse grids rather than the road's own height.
-- **No official road-closure API exists**, so official notices are pasted in by hand; news headlines fill the gap automatically.
+- **No official road-closure API exists**, so official notices are pasted in by hand by the team; news headlines fill the gap automatically.
+- **One shared request limit.** API Gateway limits all visitors together (10 requests a second), so one busy bot could slow everyone down. A per-visitor limit needs CloudFront with AWS WAF in front, which costs extra.
+- **The checker runs one trip at a time** for up to 4 minutes every 5 minutes, which is enough for hundreds of trips, not thousands. Beyond that it would hand trips to SQS for parallel workers.
 - Times are treated as **Indian Standard Time**.
 
 ## Build plan

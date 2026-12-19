@@ -370,6 +370,24 @@ def report_weight(report, now):
     return 0.5 ** (age_h / REPORT_HALF_LIFE_H)
 
 
+CONFIRM_WITHIN_H = 3        # two "blocked" reports this close in time, from different browsers, confirm each other
+
+
+def confirm_reports(reports):
+    """One anonymous "blocked" report only warns (yellow). It turns a stretch red once a second browser reports
+    the same place blocked within a few hours, so one person can't close a road for everyone."""
+    blocked = [r for r in reports if r.get("kind") == "blocked" and r.get("by")]
+    out = []
+    for r in reports:
+        if r.get("kind") == "blocked" and r.get("by"):
+            t = datetime.fromisoformat(r["created_at"])
+            who = {o["by"] for o in blocked if o["place"] == r["place"]
+                   and abs((datetime.fromisoformat(o["created_at"]) - t).total_seconds()) <= CONFIRM_WITHIN_H * 3600}
+            r = {**r, "confirmed": len(who) >= 2}
+        out.append(r)
+    return out
+
+
 def report_hazard(route, report, stretch, now, at=None):
     """A report's weight is judged at the time you reach the stretch (`at`), not when you check:
     a "blocked" report from this morning says little about tonight."""
@@ -383,12 +401,14 @@ def report_hazard(route, report, stretch, now, at=None):
     if kind == "clear":
         level = "green"   # a "clear" report never overrides a forecast or official warning
     elif kind == "blocked":
-        level = "red" if w >= 0.5 else "yellow"
+        level = "red" if w >= 0.5 and report.get("confirmed") else "yellow"
     else:
         level = "yellow"
     age_min = int((now - datetime.fromisoformat(report["created_at"])).total_seconds() // 60)
     note = report.get("note", "").strip()
     return {"type": "report", "level": level,
             "message": f"Traveller report {age_min} min ago near {report['place']}: {kind}"
-                       + (f" ({note[:120]})" if note else "") + ".",
+                       + (f" ({note[:120]})" if note else "")
+                       + (". Only one person has said so yet" if kind == "blocked" and not report.get("confirmed")
+                          else "") + ".",
             "data": {"kind": kind, "place": report["place"], "age_min": age_min, "note": note[:120]}}

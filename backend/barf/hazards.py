@@ -224,9 +224,10 @@ def assess_stretch(stretch, series, i, vehicle="hatchback"):
         if s48 >= ay or rain_on_snow:
             hazards.append(_hazard(
                 "avalanche", "red" if (s24 >= ar or rain_on_snow) else "yellow",
-                f"Conditions favour avalanches on the slopes above ({s48:.0f} cm fresh snow in 48 h"
+                f"Fresh snow ({s48:.0f} cm in 48 h"
                 + (", rain on snow" if rain_on_snow else "")
-                + "). Barf-o-Meter does not predict avalanches: follow official warnings.",
+                + ") on a stretch we treat as avalanche-prone. That marking is our own estimate, not an official "
+                "list, and Barf-o-Meter does not predict avalanches: follow official warnings.",
                 snow48_cm=round(s48), rain_on_snow=rain_on_snow))
 
     # 6. Severe cold, matters if you get stuck (and all the time on a bike)

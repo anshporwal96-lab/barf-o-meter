@@ -8,6 +8,15 @@ Parameters:
     Default: ""
     NoEcho: true
     Description: Bot token from @BotFather, so alerts reach travellers on Telegram. Leave empty to turn Telegram off.
+  AdminKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Secret needed to add or remove official notices (they override the forecast for everyone).
+  SiteOrigin:
+    Type: String
+    Default: https://main.d29asnbav94r7h.amplifyapp.com
+    Description: The website allowed to call this API from a browser.
   BedrockModelId:
     Type: String
     Default: ""
@@ -22,9 +31,11 @@ Globals:
     MemorySize: 512
   HttpApi:
     CorsConfiguration:            # the Amplify-hosted page calls this API from another domain
-      AllowOrigins: ["*"]
+      AllowOrigins:               # only our own page (and the local dev server) may call it from a browser
+        - !Ref SiteOrigin
+        - http://localhost:8010
       AllowMethods: [GET, POST, DELETE, OPTIONS]
-      AllowHeaders: [content-type, x-watcher]
+      AllowHeaders: [content-type, x-watcher, x-admin-key]
     # Limits for the whole API, so a bot can't run up the bill or get us blocked by the free weather service.
     DefaultRouteSettings:
       ThrottlingRateLimit: 10      # requests per second, all visitors together
@@ -34,6 +45,9 @@ Globals:
         ThrottlingRateLimit: 2
         ThrottlingBurstLimit: 5
       "POST /alternatives":       # checks up to 5 trips at once
+        ThrottlingRateLimit: 1
+        ThrottlingBurstLimit: 3
+      "POST /reports":            # and at most 3 an hour from one browser (checked in the code)
         ThrottlingRateLimit: 1
         ThrottlingBurstLimit: 3
 
@@ -52,7 +66,7 @@ Resources:
           KeyType: HASH
         - AttributeName: sk
           KeyType: RANGE
-      TimeToLiveSpecification:      # shared forecast-cache items delete themselves after an hour
+      TimeToLiveSpecification:      # cached forecasts, old traveller reports and expired notices delete themselves
         AttributeName: expires
         Enabled: true
 
@@ -66,13 +80,16 @@ Resources:
           TABLE_NAME: !Ref BarfTable
           BEDROCK_MODEL_ID: !Ref BedrockModelId
           TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
+          ADMIN_KEY: !Ref AdminKey
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref BarfTable
-        - Statement:
+        - Statement:                # only the one model we use (matches nothing while BedrockModelId is empty)
             - Effect: Allow
               Action: bedrock:InvokeModel
-              Resource: "*"
+              Resource:
+                - !Sub "arn:aws:bedrock:*::foundation-model/${BedrockModelId}"
+                - !Sub "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}"
       Events:
         Route:
           Type: HttpApi

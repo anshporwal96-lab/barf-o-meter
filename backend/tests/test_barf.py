@@ -3,7 +3,8 @@ import os
 import tempfile
 import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
+from unittest import mock
 
 os.environ["LOCAL_STORE_PATH"] = os.path.join(tempfile.mkdtemp(), "store.json")
 os.environ.pop("TABLE_NAME", None)
@@ -528,10 +529,89 @@ class AccuracyTests(unittest.TestCase):
         from barf.advisories import report_hazard
         trip = load_route()
         st = [s for s in build_stretches(trip) if s.from_place == "Manali"][0]
-        rep = {"place": "Manali", "kind": "blocked", "created_at": "2026-12-20T07:00:00"}
+        rep = {"place": "Manali", "kind": "blocked", "created_at": "2026-12-20T07:00:00", "confirmed": True}
         now = datetime(2026, 12, 20, 7, 30)
         self.assertEqual(report_hazard(trip, rep, st, now, at=now)["level"], "red")
         self.assertIsNone(report_hazard(trip, rep, st, now, at=datetime(2026, 12, 20, 19, 0)))
+
+    def test_one_person_cannot_close_a_road(self):
+        from barf.advisories import confirm_reports, report_hazard
+        trip = load_route()
+        st = [s for s in build_stretches(trip) if s.from_place == "Manali"][0]
+        now = datetime(2026, 12, 20, 7, 30)
+        a = {"place": "Manali", "kind": "blocked", "created_at": "2026-12-20T07:00:00", "by": "a"}
+        a2 = {**a, "created_at": "2026-12-20T07:10:00"}                    # the same browser again
+        b = {**a, "created_at": "2026-12-20T07:20:00", "by": "b"}           # a second browser
+        self.assertEqual(report_hazard(trip, confirm_reports([a, a2])[0], st, now)["level"], "yellow")
+        self.assertEqual(report_hazard(trip, confirm_reports([a, b])[0], st, now)["level"], "red")
+
+    def test_reports_are_limited_and_anonymous(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"LOCAL_STORE_PATH": os.path.join(d, "s.json")}):
+            from barf import store
+            store._store = None
+            body = {"from": "Manali", "to": "Keylong", "place": "Manali", "kind": "snow"}
+            codes = [dispatch("POST", "/reports", body, None, "browser-1")[0] for _ in range(4)]
+            self.assertEqual(codes, [201, 201, 201, 400])
+            self.assertEqual(dispatch("POST", "/reports", body, None, "browser-2")[0], 201)
+            self.assertEqual(dispatch("POST", "/reports", body)[0], 400)          # no browser id
+            self.assertTrue(all("by" not in r for r in dispatch("GET", "/reports", None)[1]))
+            store._store = None
+
+    def test_only_the_team_can_post_official_notices_on_aws(self):
+        env = {"AWS_LAMBDA_FUNCTION_NAME": "api", "ADMIN_KEY": "right-key"}
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, {**env, "LOCAL_STORE_PATH": os.path.join(d, "s.json")}):
+            from barf import store
+            store._store = None
+            body = {"text": "Manali-Leh highway closed beyond Solang Nala"}
+            self.assertEqual(dispatch("POST", "/advisories", body)[0], 403)
+            self.assertEqual(dispatch("POST", "/advisories", body, None, "w", "wrong-key")[0], 403)
+            code, adv = dispatch("POST", "/advisories", body, None, "w", "right-key")
+            self.assertEqual(code, 201)
+            self.assertEqual(dispatch("DELETE", f"/advisories/{adv['id']}", None)[0], 403)
+            self.assertEqual(dispatch("DELETE", f"/advisories/{adv['id']}", None, None, "w", "right-key")[0], 204)
+            del os.environ["ADMIN_KEY"]                                          # on AWS with no key: nobody
+            self.assertEqual(dispatch("POST", "/advisories", body, None, "w", "")[0], 403)
+            store._store = None
+
+    def test_a_one_off_check_refuses_a_time_that_has_passed(self):
+        past = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+        code, r = dispatch("POST", "/assess", {"from": "Manali", "to": "Keylong", "departure": past})
+        self.assertEqual(code, 400)
+        self.assertIn("already passed", r["error"])
+
+    def test_a_slow_weather_service_is_an_error_message_not_a_crash(self):
+        import socket
+        from barf import weather
+        def slow(*a, **k):
+            raise socket.timeout("timed out")
+        with mock.patch("urllib.request.urlopen", slow), mock.patch.object(weather, "_shared_get", lambda *a, **k: {}):
+            weather._cache.clear(); weather._fc_cache.clear()
+            with self.assertRaises(weather.WeatherError) as e:
+                weather.fetch([{"lat": 32.1, "lon": 77.2, "elev": 2000}], "forecast", days=4)
+            self.assertIn("too long", str(e.exception))
+
+    def test_news_time_is_india_time_even_with_no_headlines(self):
+        from barf import news
+        with mock.patch.object(news, "_fetch_headlines", lambda q: []):
+            news._cache.clear()
+            r = news.for_trip(plan_trip("Manali", "Keylong"), datetime(2026, 12, 20, 9, 0))
+            news._cache.clear()
+        self.assertEqual(r["items"], [])
+        from datetime import timezone
+        india = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%dT%H")
+        self.assertEqual(r["fetched_at"][:13], india)
+
+    def test_storm_buttons_need_no_weather_service(self):
+        from barf import weather
+        def offline(*a, **k):
+            raise AssertionError("the storm buttons should not call the weather service")
+        with mock.patch.object(weather, "_get_once", offline):
+            for frm, to, day in [("Manali", "Keylong", "2026-12-05"), ("Jammu", "Srinagar", "2026-01-23")]:
+                code, r = dispatch("POST", "/assess", {"from": frm, "to": to, "departure": f"{day}T09:00",
+                                                       "data": "replay", "replay_date": day})
+                self.assertEqual(code, 200, r)
+                self.assertEqual(r["status"], "no_go")
 
     def test_forecast_is_the_average_of_the_models(self):
         from barf.weather import _to_blended_series, describe

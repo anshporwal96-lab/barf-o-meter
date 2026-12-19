@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from .advisories import classify, locate, names_somewhere_else, not_about_road, ranges_on_trip
 from .route import all_corridors, load_corridor
@@ -138,12 +138,12 @@ def for_trip(trip, now, force=False):
             item["ranges"] = ranges_on_trip(item, trip)
             if not item["ranges"]:
                 continue
-            from datetime import datetime
             age_h = (now - datetime.fromisoformat(h["published"])).total_seconds() / 3600
             item["age_h"] = round(max(0.0, age_h), 1)
             item["active"] = age_h <= ACTIVE_HOURS
             items.append(item)
     items.sort(key=lambda x: x["published"], reverse=True)
     return {"items": items, "errors": sorted(set(errors)),
-            "fetched_at": time.strftime("%Y-%m-%dT%H:%M", time.localtime(min(fetched))) if fetched else None,
+            # India time, whatever the server's clock is set to (AWS runs on UTC)
+            "fetched_at": (datetime.fromtimestamp(min(fetched), IST).strftime("%Y-%m-%dT%H:%M") if fetched else None),
             "active_hours": ACTIVE_HOURS}

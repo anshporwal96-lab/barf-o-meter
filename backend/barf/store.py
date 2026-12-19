@@ -29,7 +29,7 @@ class JsonFileStore:
             json.dump(data, f, indent=2, ensure_ascii=False)
         os.replace(tmp, self.path)
 
-    def add(self, kind, item):
+    def add(self, kind, item, expires_in=None):     # expires_in: only DynamoDB deletes items by itself
         with self.lock:
             data = self._load()
             item = {**item, "id": item.get("id") or uuid.uuid4().hex[:12]}
@@ -69,9 +69,14 @@ class DynamoStore:
         import boto3
         self.table = boto3.resource("dynamodb").Table(table_name)
 
-    def add(self, kind, item):
+    def add(self, kind, item, expires_in=None):
+        """expires_in (seconds): DynamoDB deletes the item by itself after that (TTL on `expires`)."""
+        import time
         item = {**item, "id": item.get("id") or uuid.uuid4().hex[:12]}
-        self.table.put_item(Item={"pk": kind, "sk": item["id"], "data": json.dumps(item, ensure_ascii=False)})
+        row = {"pk": kind, "sk": item["id"], "data": json.dumps(item, ensure_ascii=False)}
+        if expires_in:
+            row["expires"] = int(time.time() + expires_in)
+        self.table.put_item(Item=row)
         return item
 
     def get(self, kind, item_id):

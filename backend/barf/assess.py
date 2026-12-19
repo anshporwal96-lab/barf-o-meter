@@ -24,7 +24,7 @@ ISSUE_INFO = {
     "fog": ("🌫️", "Fog likely", "Leave after the fog lifts (usually by 10–11 am), or drive slowly with fog lights on and a long gap."),
     "whiteout": ("🌨️", "Whiteout", "Don't drive into a whiteout. Wait somewhere safe until the snow and wind ease."),
     "wind": ("💨", "Strong crosswinds", "Slow down on exposed bends and bridges; hold the wheel (or bars) firmly."),
-    "avalanche": ("🏔️", "Avalanche-prone conditions", "Don't stop under steep slopes. Follow official avalanche warnings; we don't predict avalanches."),
+    "avalanche": ("🏔️", "Heavy snow on steep slopes", "Don't stop under steep slopes. Which stretches are avalanche-prone is our own estimate, not an official list. Follow official avalanche warnings; we don't predict avalanches."),
     "cold": ("🥶", "Severe cold", "Carry blankets, warm water, food and a full tank in case you're stuck for hours."),
     "report": ("🚗", "Traveller report", "Recent report from someone on the road. Reports fade after a few hours."),
     "data": ("❔", "No forecast data", "We have no forecast for this time. Treat it with caution."),
@@ -229,7 +229,7 @@ def _summary(kind, hazards):
     if kind == "avalanche":
         return (f"{max(d['snow48_cm'] for d in data)} cm of fresh snow in 48 h"
                 + (", with rain on snow" if any(d.get("rain_on_snow") for d in data) else "")
-                + " on avalanche-prone slopes")
+                + " on slopes we estimate are avalanche-prone")
     if kind == "cold":
         return f"Feels like {_range_text([d['feels_like'] for d in data], ' °C')}"
     if kind in ("official", "news"):
