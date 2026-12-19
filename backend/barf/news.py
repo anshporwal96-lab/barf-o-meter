@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta, timezone
 
 from .advisories import classify, locate, names_somewhere_else, not_about_road, ranges_on_trip
@@ -115,8 +116,12 @@ def for_trip(trip, now, force=False):
     """News items that touch this trip, newest first, each with where it applies on the trip."""
     corridors = [load_corridor(cid) for cid in dict.fromkeys(trip["corridors"])]
     seen, items, errors, fetched = set(), [], [], []
+    # long trips cross several roads: fetch their feeds at the same time, not one after another
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        entries = dict(zip([c["id"] for c in corridors],
+                           pool.map(lambda c: _corridor_headlines(c["id"], force), corridors)))
     for c in corridors:
-        entry = _corridor_headlines(c["id"], force)
+        entry = entries[c["id"]]
         fetched.append(entry["at"])
         if entry["error"]:
             errors.append(entry["error"])

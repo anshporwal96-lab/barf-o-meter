@@ -47,7 +47,7 @@ def etas(stretches, departure, vehicle):
     """Time you reach the middle of each stretch, adding up the time spent on every stretch before it."""
     out, t = [], departure
     for s in stretches:
-        speed = TUNNEL_SPEED_KMH if s.tunnel else vehicle["speed_kmh"]
+        speed = TUNNEL_SPEED_KMH if s.tunnel else vehicle["speed_kmh"] * getattr(s, "speed_factor", 1.0)
         hours = (s.km_end - s.km_start) / speed
         out.append(t + timedelta(hours=hours / 2))
         t += timedelta(hours=hours)
@@ -228,7 +228,7 @@ def group_issues(results, vehicle):
 
 
 def trip_stats(results, vehicle):
-    minutes = sum((r["km_end"] - r["km_start"]) / (TUNNEL_SPEED_KMH if r["tunnel"] else vehicle["speed_kmh"]) * 60
+    minutes = sum((r["km_end"] - r["km_start"]) / (TUNNEL_SPEED_KMH if r["tunnel"] else vehicle["speed_kmh"] * r.get("speed_factor", 1.0)) * 60
                   for r in results)
     temps = [r["temperature"] for r in results if r["temperature"] is not None]
     counts = {lvl: sum(1 for r in results if r["rating"] == lvl) for lvl in LEVEL_RANK}

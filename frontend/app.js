@@ -125,7 +125,7 @@ const kmText = (a, b) => `km ${Math.round(a)}–${Math.round(b)}`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const localIso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-const state = { tg: { enabled: false }, tgLink: null, watches: [], places: [], vehicles: [], vehicle: null, mode: "forecast", trip: null, result: null, reportKind: "snow", lines: {} };
+const state = { tg: { enabled: false }, tgLink: null, watches: [], places: [], vehicles: [], vehicle: null, mode: "forecast", trip: null, result: null, avoid: [], optionKinds: loadOptionKinds(), optionsToken: 0, reportKind: "snow", lines: {} };
 
 // A random id kept in this browser, so you only see your own trips. It isn't linked to who you are.
 const WATCHER = (() => {
@@ -433,7 +433,8 @@ async function loadTrip() {
   const token = ++tripToken;
   $("trip-line").innerHTML = `<span class="fact">Finding the road…</span>`;
   try {
-    const trip = await api("GET", `/trip?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    const avoid = state.avoid.length ? `&avoid=${encodeURIComponent(state.avoid.join(","))}` : "";
+    const trip = await api("GET", `/trip?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${avoid}`);
     if (token !== tripToken) return;   // the user already picked another trip
     state.trip = trip;
     state.result = null;
@@ -464,11 +465,11 @@ async function loadTrip() {
   }
 }
 
-$("from").addEventListener("change", () => {
+$("from").addEventListener("change", () => { state.avoid = [];
   refreshPlaceSelects($("from").value, $("to").value);
   loadTrip();
 });
-$("to").addEventListener("change", loadTrip);
+$("to").addEventListener("change", () => { state.avoid = []; loadTrip(); });
 $("swap").addEventListener("click", () => {
   const f = $("from").value, t = $("to").value;
   refreshPlaceSelects(t, f);
@@ -516,10 +517,12 @@ async function check() {
       from: $("from").value, to: $("to").value, departure: $("departure").value,
       vehicle: state.vehicle, data: state.mode,
     };
+    if (state.avoid.length) body.avoid = state.avoid;
     if (state.mode === "replay") body.replay_date = $("replay-date").value;
     const r = await api("POST", "/assess", body);
     state.result = r;
     renderResult(r);
+    loadOptions(body, r);
   } catch (err) {
     showError(err.message);
   } finally {
@@ -607,7 +610,9 @@ function renderVerdict(r) {
 function renderLeave(r) {
   const opts = r.departure_options;
   const wins = safeWindows(opts);
-  const span = (w) => (w[0] === w[1] ? dayTime(w[0]) : `${dayTime(w[0])} – ${hhmm(w[1])}`);
+  // a window that runs into the next day names that day: "Sun 08:00 – Mon 08:00", not "Sun 08:00 – 08:00"
+  const span = (w) => (w[0] === w[1] ? dayTime(w[0])
+    : `${dayTime(w[0])} – ${w[1].slice(0, 10) !== w[0].slice(0, 10) ? dayTime(w[1]) : hhmm(w[1])}`);
   let cls, icon, text;
   if (!wins.length) {
     cls = "bad"; icon = "stop";
@@ -732,6 +737,8 @@ function renderResult(r) {
   $("results").hidden = false;
   renderVerdict(r);
   renderLeave(r);
+  renderWait(r);
+  renderAvoidNote(r);
   renderIssues(r);
   renderPack(r);
   drawRoute(r.stretches);
@@ -740,6 +747,97 @@ function renderResult(r) {
   renderStretches(r);
   const top = $("verdict").getBoundingClientRect().top;
   if (top < 0 || top > window.innerHeight * 0.7) $("verdict").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// =============== safer options ===============
+function loadOptionKinds() {
+  const all = { roads: true, times: true, places: true, wait: true };
+  try { return { ...all, ...JSON.parse(localStorage.getItem("barf.optionKinds") || "{}") }; } catch { return all; }
+}
+function applyOptionKinds() {
+  $("option-kinds").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", !!state.optionKinds[b.dataset.kind]));
+  $("leave-card").hidden = !state.optionKinds.times;
+  $("wait-box").hidden = !state.optionKinds.wait;
+}
+$("option-kinds").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+  const k = b.dataset.kind;
+  state.optionKinds[k] = !state.optionKinds[k];
+  localStorage.setItem("barf.optionKinds", JSON.stringify(state.optionKinds));
+  applyOptionKinds();
+  if ((k === "roads" || k === "places") && state.result) loadOptions(state.lastBody, state.result, true);
+}));
+applyOptionKinds();
+
+function renderWait(r) {
+  const w = r.wait_at;
+  if (!w) { $("wait-box").innerHTML = ""; return; }
+  const where = !w.place || w.place === r.trip.from
+    ? `<b>Don't set off from ${esc(r.trip.from)} yet.</b> `
+    : `If you're already on the road, <b>stop at ${esc(w.place)}</b>${w.eta ? ` (you'd reach it about ${esc(hhmm(w.eta))})` : ""}: it has hotels, food and fuel. `;
+  $("wait-box").innerHTML = `<div class="wait-box">${ic("pin")}<span>${where}The road ahead is red at <b>${esc(w.blocked_at)}</b>. Wait there until a later check turns it green.</span></div>`;
+}
+
+function renderAvoidNote(r) {
+  const note = $("avoid-note");
+  if (!state.avoid.length) { note.hidden = true; return; }
+  note.hidden = false;
+  note.innerHTML = `${ic("route")}<span>Showing another road: ${esc(r.trip.name)}.</span><button type="button" id="avoid-reset">Back to the usual road</button>`;
+  $("avoid-reset").addEventListener("click", () => { state.avoid = []; loadTrip().then(check); });
+}
+
+function optionCard(o) {
+  if (o.error) return `<div class="option"><h5>${esc(o.name)}</h5><p>Couldn't check this one: ${esc(o.error)}</p></div>`;
+  const facts = [
+    ["milestone", `${Math.round(o.length_km)} km`],
+    ["clock", `about ${Math.floor(o.drive_minutes / 60)} h ${String(o.drive_minutes % 60).padStart(2, "0")} min`],
+    o.best_departure && o.status === "wait" ? ["star", `safe from ${dayTime(o.best_departure)}`] : null,
+    o.top_issues.length ? ["alert", o.top_issues.join(" · ")] : null,
+  ].filter(Boolean);
+  const level = o.status === "go" ? "green" : o.status === "wait" ? "yellow" : "red";
+  const label = o.status === "go" ? "Clear" : o.status === "wait" ? "Wait" : "Not safe";
+  return `<div class="option${o.safer ? " safer" : ""}">
+      <h5>${esc(o.kind === "place" ? `Go to ${o.to} instead` : o.using && o.using.length ? `Take ${o.using.join(", then ")}` : o.name)}</h5><span class="pill ${level}">${label}</span>
+      <p>${esc(o.headline)}${o.safer ? " Safer than your current plan." : ""}</p>
+      <div class="opt-facts">${facts.map(([i, t]) => `<span>${ic(i)}${esc(t)}</span>`).join("")}</div>
+      <button type="button" class="ghost small" data-opt='${esc(JSON.stringify({ to: o.to, avoid: o.avoid || [] }))}'>${ic("eye")}Check this ${o.kind === "place" ? "trip" : "road"}</button>
+    </div>`;
+}
+
+async function loadOptions(body, r, force = false) {
+  state.lastBody = body;
+  const box = $("options-body");
+  const wantRoads = state.optionKinds.roads, wantPlaces = state.optionKinds.places;
+  if (!wantRoads && !wantPlaces) { box.innerHTML = ""; return; }
+  const kinds = [wantRoads && "roads", wantPlaces && "places"].filter(Boolean);
+  if (r.status === "go" && !force) {
+    box.innerHTML = `<div class="options-empty">Your road looks fine for this time, so we haven't looked for others.
+      <button type="button" class="ghost small" id="options-anyway">${ic("eye")}Compare other roads and places anyway</button></div>`;
+    $("options-anyway").addEventListener("click", () => loadOptions(body, r, true));
+    return;
+  }
+  const token = ++state.optionsToken;
+  box.innerHTML = `<div class="options-empty">Checking other roads and nearby places…</div>`;
+  try {
+    const a = await api("POST", "/alternatives", { ...body, kinds, main_status: r.status });
+    if (token !== state.optionsToken) return;
+    const groups = [];
+    if (wantRoads) groups.push(["Other roads to " + a.to, a.roads, `There's no other road to ${a.to} in our data.`]);
+    if (wantPlaces) groups.push(["Nearby places instead", a.places, `No other place near ${a.to} that we cover.`]);
+    box.innerHTML = groups.map(([title, list, none]) => `<div class="options-group"><h4>${esc(title)}</h4>${
+      list.length ? list.map(optionCard).join("") : `<div class="options-empty">${esc(none)}</div>`}</div>`).join("");
+    box.querySelectorAll("[data-opt]").forEach((b) => b.addEventListener("click", async () => {
+      const o = JSON.parse(b.dataset.opt);
+      state.avoid = o.avoid;
+      if ($("to").value !== o.to) {
+        refreshPlaceSelects($("from").value, o.to);
+        $("to").value = o.to;
+      }
+      await loadTrip();
+      check();
+    }));
+  } catch (err) {
+    if (token === state.optionsToken) box.innerHTML = `<div class="options-empty">Couldn't check other options: ${esc(err.message)}</div>`;
+  }
 }
 
 // =============== road status (news) ===============

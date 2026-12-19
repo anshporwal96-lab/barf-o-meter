@@ -221,21 +221,38 @@ def describe(series_list, mode):
     return None
 
 
+GRID_DEG = 0.04          # forecast points snap to a ~4 km grid (finer than any model's own grid)...
+GRID_ELEV_M = 50         # ...and the road height to 50 m, so trips that share road share forecasts
+MIN_DAYS = 4             # today and tomorrow's trips; longer requests are slower, so ask only for what is needed
+
+
+def _grid(p):
+    return (round(round(p["lat"] / GRID_DEG) * GRID_DEG, 4), round(round(p["lon"] / GRID_DEG) * GRID_DEG, 4),
+            None if p.get("elev") is None else int(round(p["elev"] / GRID_ELEV_M) * GRID_ELEV_M))
+
+
 def fetch_forecast(points, days=3):
-    """Live forecast for `days` days from today, reused for CACHE_MINUTES."""
-    days = max(3, days)
-    key = (days, tuple((p["lat"], p["lon"], p.get("elev")) for p in points))
+    """Live forecast for each point, reused for CACHE_MINUTES.
+
+    Every point is cached on its own, on a ~4 km / 50 m grid, so a long trip and its alternatives (Delhi ->
+    Manali, Delhi -> Solang Nala) fetch the road they share once. The free weather service counts every point
+    of a request against a per-minute limit, so this is what lets one check look at several options.
+    """
+    days = max(MIN_DAYS, days)
+    keys = [_grid(p) for p in points]
+    now = time.time()
     with _fc_cache_lock:
-        hit = _fc_cache.get(key)
-        if hit and time.time() - hit[0] < CACHE_MINUTES * 60:
-            return hit[1]
-    wx = fetch(points, "forecast", days=days)
-    with _fc_cache_lock:
-        now = time.time()
         for k in [k for k, v in _fc_cache.items() if now - v[0] > CACHE_MINUTES * 60]:
             del _fc_cache[k]
-        _fc_cache[key] = (now, wx)
-    return wx
+        got = {k: _fc_cache[k][2] for k in keys if k in _fc_cache and _fc_cache[k][1] >= days}
+    missing = list(dict.fromkeys(k for k in keys if k not in got))
+    if missing:
+        wx = fetch([{"lat": k[0], "lon": k[1], "elev": k[2]} for k in missing], "forecast", days=days)
+        got.update(zip(missing, wx))
+        with _fc_cache_lock:
+            for k, series in zip(missing, wx):
+                _fc_cache[k] = (now, days, series)
+    return [got[k] for k in keys]
 
 
 def fetch(points, mode="forecast", day=None, days=3):

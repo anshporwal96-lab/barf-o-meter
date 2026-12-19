@@ -4,7 +4,8 @@
     python scripts/build_route.py manali-keylong   # just one
 
 Reads backend/barf/routes/<id>.json, keeps each waypoint's name and leg flags, and:
-  1. asks OSRM (OpenStreetMap road data) for the driving route from the first to the last waypoint,
+  1. asks OSRM (OpenStreetMap road data) for the driving route from the first to the last waypoint
+     (through every waypoint when the file says "via_waypoints": true),
   2. samples the road every 250 m and looks up the terrain elevation there (Open-Meteo, Copernicus DEM 90 m),
   3. finds tunnels: long straight pieces of road with a mountain above them (the DEM rises far above
      the line between the two ends). Tunnels get their portals' elevations and the nearest name
@@ -28,6 +29,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROUTES = os.path.join(ROOT, "backend", "barf", "routes")
 OSRM = "https://router.project-osrm.org/route/v1/driving/"
 ELEVATION = "https://api.open-meteo.com/v1/elevation"
+# BARF_ELEVATION=opentopodata: SRTM 30 m from OpenTopoData instead, for long roads (see the elevation step)
+TOPO = os.environ.get("BARF_ELEVATION") == "opentopodata"
+TOPO_URL = "https://api.opentopodata.org/v1/srtm30m"
 STEP_KM = 0.25
 LONG_SEGMENT_KM = 0.6     # road pieces longer than this, with no bends, may be a tunnel
 MERGE_GAP_KM = 0.3        # join long pieces separated by a short bend
@@ -64,7 +68,10 @@ def build(route_id):
     wps = route["waypoints"]
 
     # 1. Road geometry from OSRM
-    ends = f"{wps[0]['lon']},{wps[0]['lat']};{wps[-1]['lon']},{wps[-1]['lat']}"
+    # "via_waypoints": route through every town, for roads where the shortest drive between the ends
+    # takes another road (Narkanda -> Aut over Jalori, not via Mandi).
+    stops = wps if route.get("via_waypoints") else [wps[0], wps[-1]]
+    ends = ";".join(f"{w['lon']},{w['lat']}" for w in stops)
     osrm = get_json(OSRM + ends + "?overview=full&geometries=geojson")
     pts = [(c[1], c[0]) for c in osrm["routes"][0]["geometry"]["coordinates"]]
     km = [0.0]
@@ -86,10 +93,24 @@ def build(route_id):
     elev = []
     for j in range(0, len(samples), 100):
         chunk = samples[j:j + 100]
-        q = urllib.parse.urlencode({"latitude": ",".join(f"{p[0]:.5f}" for p in chunk),
-                                    "longitude": ",".join(f"{p[1]:.5f}" for p in chunk)})
-        elev += get_json(f"{ELEVATION}?{q}")["elevation"]
-        time.sleep(1.5)
+        if TOPO:
+            # OpenTopoData counts one request per 100 points (Open-Meteo counts every point), so long roads
+            # fit its free limits: 1 request a second, 1000 a day.
+            locs = "|".join(f"{p[0]:.5f},{p[1]:.5f}" for p in chunk)
+            elev += [r["elevation"] for r in get_json(f"{TOPO_URL}?locations={locs}")["results"]]
+            time.sleep(1.1)
+        else:
+            q = urllib.parse.urlencode({"latitude": ",".join(f"{p[0]:.5f}" for p in chunk),
+                                        "longitude": ",".join(f"{p[1]:.5f}" for p in chunk)})
+            elev += get_json(f"{ELEVATION}?{q}")["elevation"]
+            time.sleep(1.5)
+    # fill the odd gap in the data (SRTM has voids in deep gorges) from the neighbours
+    known = [i for i, e in enumerate(elev) if e is not None]
+    for i, e in enumerate(elev):
+        if e is None:
+            lo = max((k for k in known if k < i), default=None)
+            hi = min((k for k in known if k > i), default=None)
+            elev[i] = elev[lo] if hi is None else elev[hi] if lo is None else (elev[lo] + elev[hi]) / 2
 
     def elev_at(k):
         i = min(max(1, bisect.bisect_left(ks, k)), len(ks) - 1)
@@ -139,7 +160,9 @@ def build(route_id):
     route["path"] = [[round(p[0], 5), round(p[1], 5), round(k, 2), round(e)]
                      for p, k, e in zip(samples, ks, elev)]
     route["source"] = ("Road shape: OpenStreetMap contributors (ODbL), routed with OSRM. "
-                       "Elevation: Copernicus DEM 90 m via Open-Meteo. Built by scripts/build_route.py.")
+                       + ("Elevation: NASA SRTM 30 m via OpenTopoData. " if TOPO
+                          else "Elevation: Copernicus DEM 90 m via Open-Meteo. ")
+                       + "Built by scripts/build_route.py.")
 
     with open(path, "w", encoding="utf-8") as f:
         f.write(dump(route))

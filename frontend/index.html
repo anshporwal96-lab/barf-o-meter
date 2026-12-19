@@ -69,7 +69,7 @@
     <section class="card planner" aria-labelledby="plan-title">
       <div class="block-head plan-head">
         <h2 id="plan-title">Which trip should we watch?</h2>
-        <span class="block-note">Any two towns on 6 mountain roads, up to 5 days ahead.</span>
+        <span class="block-note">Any two towns on North India's winter roads, from Delhi to Leh, up to 5 days ahead.</span>
       </div>
       <div class="trip-bar">
         <label class="field f-from">
@@ -180,7 +180,23 @@
         </section>
 
         <div id="results" hidden>
-          <section class="card leave-card">
+          <section class="card options-card" id="options-card">
+            <div class="card-head">
+              <h3><i data-ic="swap"></i>Safer options</h3>
+            </div>
+            <p class="hint options-pick">Show me:</p>
+            <div class="kind-chips" id="option-kinds" role="group" aria-label="Which safer options to show">
+              <button type="button" data-kind="roads" aria-pressed="true"><i data-ic="route"></i>Other roads</button>
+              <button type="button" data-kind="times" aria-pressed="true"><i data-ic="clock"></i>Safer times</button>
+              <button type="button" data-kind="places" aria-pressed="true"><i data-ic="mountain"></i>Nearby places</button>
+              <button type="button" data-kind="wait" aria-pressed="true"><i data-ic="pin"></i>Where to wait</button>
+            </div>
+            <div id="avoid-note" class="avoid-note" hidden></div>
+            <div id="wait-box"></div>
+            <div id="options-body"></div>
+          </section>
+
+          <section class="card leave-card" id="leave-card">
             <div class="card-head">
               <h3><i data-ic="clock"></i>When to leave</h3>
               <div class="legend">

@@ -516,6 +516,28 @@ select {
 .kind-chips button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .kind-chips button[aria-pressed="true"] .ic { color: var(--accent); }
 
+/* ---------- safer options ---------- */
+.options-pick { margin: 0 0 8px; }
+.options-group { margin-top: 18px; }
+.options-group h4 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+.option { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: start; padding: 12px 14px; border: 1px solid var(--line);
+  border-radius: 14px; background: #fff; margin-bottom: 8px; }
+.option.safer { border-color: #9fdcb4; background: var(--green-soft); }
+.option h5 { margin: 0; font-size: 0.98rem; }
+.option p { margin: 2px 0 0; font-size: 0.86rem; color: var(--muted); grid-column: 1 / -1; }
+.option .opt-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.82rem; color: var(--text); }
+.option .opt-facts span { display: inline-flex; align-items: center; gap: 4px; }
+.option .opt-facts .ic { width: 14px; height: 14px; color: var(--muted); }
+.option .ghost { grid-column: 1 / -1; justify-self: start; }
+.options-empty { margin: 14px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--tint); border: 1px dashed var(--line); font-size: 0.9rem; color: var(--muted); }
+.wait-box { margin-top: 14px; display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px;
+  background: var(--yellow-soft); border: 1px solid #f6d89a; font-size: 0.92rem; color: var(--yellow-ink); }
+.wait-box > .ic { width: 20px; height: 20px; flex: none; margin-top: 1px; }
+.wait-box b { color: var(--ink); }
+.avoid-note { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-size: 0.88rem;
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.avoid-note button { border: 0; background: none; color: inherit; text-decoration: underline; font: inherit; padding: 0; cursor: pointer; }
+
 /* ---------- footer, toast ---------- */
 footer {
   max-width: 1360px; margin: 8px auto 0; padding: 24px 28px 40px; color: var(--muted); font-size: 0.85rem;

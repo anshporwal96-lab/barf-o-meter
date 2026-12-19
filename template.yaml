@@ -33,6 +33,9 @@ Globals:
       "POST /assess":             # each check asks for up to 60 points x 3 weather models
         ThrottlingRateLimit: 2
         ThrottlingBurstLimit: 5
+      "POST /alternatives":       # checks up to 5 trips at once
+        ThrottlingRateLimit: 1
+        ThrottlingBurstLimit: 3
 
 Resources:
   BarfTable:
@@ -80,6 +83,9 @@ Resources:
         Vehicles:
           Type: HttpApi
           Properties: { Path: /vehicles, Method: GET }
+        Alternatives:
+          Type: HttpApi
+          Properties: { Path: /alternatives, Method: POST }
         News:
           Type: HttpApi
           Properties: { Path: /news, Method: GET }

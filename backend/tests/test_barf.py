@@ -80,13 +80,15 @@ class TripTests(unittest.TestCase):
 
     def test_unconnected_places_have_no_route(self):
         with self.assertRaises(NoRoute):
-            plan_trip("Shimla", "Gulmarg")
+            plan_trip("Shimla", "Atlantis")
+        with self.assertRaises(NoRoute):
+            plan_trip("Hunder", "Leh", avoid={"leh-nubra"})      # Nubra has one road in our data
 
     def test_every_road_has_real_shape_and_tunnels_found(self):
         tunnels = {t["name"] for c in all_corridors() for t in c["tunnels"]}
         self.assertTrue({"Atal Tunnel", "Chenani–Nashri Tunnel", "Navyug Tunnel", "Z-Morh Tunnel"} <= tunnels)
         for c in all_corridors():
-            self.assertGreater(len(c["path"]), 100, c["id"])
+            self.assertGreaterEqual(len(c["path"]), min(100, int(c["length_km"] / 0.25)), c["id"])
 
     def test_advisory_lands_on_the_right_part_of_a_reversed_trip(self):
         adv = parse_advisory("Manali-Leh highway closed beyond Solang Nala")
@@ -135,9 +137,10 @@ class HazardTests(unittest.TestCase):
 class AdvisoryTests(unittest.TestCase):
     def test_highway_name_is_not_treated_as_the_closed_place(self):
         adv = parse_advisory("Manali-Leh highway closed beyond Solang Nala")
-        [span] = adv["spans"]
-        self.assertEqual((adv["status"], span["corridor"], span["from_km"], span["to_km"]),
-                         ("closed", "manali-keylong", 13.25, 69.83))
+        spans = {s["corridor"]: (s["from_km"], s["to_km"]) for s in adv["spans"]}
+        self.assertEqual(adv["status"], "closed")
+        self.assertEqual(spans["manali-keylong"], (13.25, 69.83))     # from Solang Nala on, not all of it
+        self.assertEqual(spans["keylong-leh"][0], 0.0)                 # and the highway beyond Keylong
 
     def test_four_by_four_only(self):
         adv = parse_advisory("Only 4x4 vehicles allowed through Atal Tunnel")
@@ -202,12 +205,15 @@ class NewsTests(unittest.TestCase):
         self.assertEqual(self.read("Two-Way Traffic Allowed on Jammu-Srinagar Highway, Kishtwar-Sinthan Road Shut")["status"], "open")
 
     def test_a_longer_highway_closed_is_only_a_caution(self):
-        # "Srinagar-Leh highway closed" is almost always Zojila, beyond Sonamarg
+        # "Srinagar-Leh highway closed" is almost always Zojila: now that we have that road, it is closed there,
+        # and Srinagar -> Sonamarg is left alone
         leh = self.read("Stranded drivers protest as Srinagar-Leh highway remains closed")
-        self.assertEqual(leh["status"], "caution")
-        self.assertEqual(leh["topic"], "Highway closed further along")
-        self.assertEqual({s["corridor"] for s in leh["spans"]}, {"srinagar-sonamarg"})
-        self.assertEqual(self.read("Leh-Manali National Highway closed for all vehicles due to winter conditions")["status"],
+        self.assertEqual(leh["status"], "closed")
+        self.assertEqual({s["corridor"] for s in leh["spans"]}, {"sonamarg-leh"})
+        manali_leh = self.read("Leh-Manali National Highway closed for all vehicles due to winter conditions")
+        self.assertEqual({s["corridor"] for s in manali_leh["spans"]}, {"keylong-leh"})
+        # a highway we only know part of is still only a caution
+        self.assertEqual(read_headline("Srinagar-Leh highway closed", [load_corridor("srinagar-sonamarg")])["status"],
                          "caution")
         # but a place on our road, or our road by name, is still a closure
         self.assertEqual(self.read("Manali-Leh highway closed beyond Solang Nala")["status"], "closed")
@@ -293,9 +299,103 @@ class ApiTests(unittest.TestCase):
 
     def test_bad_input_is_rejected(self):
         self.assertEqual(dispatch("POST", "/assess", {"vehicle": "spaceship", "data": "sample"})[0], 400)
-        self.assertEqual(dispatch("GET", "/trip", {}, {"from": "Manali", "to": "Gulmarg"})[0], 400)
+        self.assertEqual(dispatch("GET", "/trip", {}, {"from": "Manali", "to": "Paris"})[0], 400)
         self.assertEqual(dispatch("POST", "/reports", {"place": "Paris", "kind": "snow"})[0], 400)
         self.assertEqual(dispatch("GET", "/nope", {})[0], 404)
+
+
+class NorthIndiaTests(unittest.TestCase):
+    """Roads across North India, passes shut every winter, and safer options when a road is blocked."""
+
+    def test_the_whole_network_connects(self):
+        from barf.route import places
+        nets = {p["network"] for p in places()}
+        self.assertEqual(len(nets), 1)                          # Delhi to Leh, Srinagar, Kaza, Munsiyari...
+        self.assertGreaterEqual(len(all_corridors()), 30)
+        for frm, to in [("Delhi", "Manali"), ("Delhi", "Srinagar"), ("Delhi", "Auli"), ("Chandigarh", "Kaza")]:
+            self.assertGreater(plan_trip(frm, to)["length_km"], 100)
+
+    def test_plains_are_driven_faster_than_mountains(self):
+        from barf.assess import trip_stats
+        car = vehicles.get("hatchback")
+        t = plan_trip("Delhi", "Ambala")
+        rows = [s.to_dict() | {"temperature": 5, "rating": "green", "elev": s.elev} for s in build_stretches(t)]
+        hours = trip_stats(rows, car)["drive_minutes"] / 60
+        self.assertLess(hours, 4.5)                              # ~200 km of highway, not 8 h at mountain speed
+        self.assertGreater(hours, 2)
+
+    def test_passes_shut_every_winter(self):
+        from datetime import date
+        from barf.advisories import in_winter_window, seasonal_advisories
+        self.assertTrue(in_winter_window(date(2027, 1, 10), {"from": "11-15", "to": "05-31"}))
+        self.assertFalse(in_winter_window(date(2027, 7, 1), {"from": "11-15", "to": "05-31"}))
+        self.assertTrue(in_winter_window(date(2027, 2, 1), {"from": "01-01", "to": "03-31"}))
+        trip = plan_trip("Keylong", "Leh")
+        winter = seasonal_advisories(trip, date(2026, 12, 20))
+        self.assertEqual(len(winter), 1)
+        adv, ranges = winter[0]
+        self.assertEqual(adv["status"], "closed")
+        self.assertGreater(ranges[0][0], 10)                    # Keylong to Darcha stays open
+        self.assertEqual(seasonal_advisories(trip, date(2027, 7, 1)), [])
+        self.assertEqual(seasonal_advisories(plan_trip("Manali", "Keylong"), date(2026, 12, 20)), [])
+
+    def test_winter_closure_means_dont_go_and_shows_where_to_wait(self):
+        from unittest import mock
+        from barf import api, samples
+        with mock.patch.object(api.weather, "fetch", lambda pts, mode, day: samples.fetch(pts, day)), \
+             mock.patch.object(api.news, "for_trip", lambda trip, now: {"items": [], "errors": []}):
+            status, r = dispatch("POST", "/assess", {"from": "Manali", "to": "Leh", "data": "replay",
+                                                     "replay_date": "2027-01-10", "departure": "2027-01-10T08:00"})
+        self.assertEqual(status, 200)
+        self.assertEqual(r["status"], "no_go")
+        self.assertIn("Closed for winter", [i["title"] for i in r["issues"]])
+        self.assertIsNotNone(r["wait_at"])
+        self.assertIn(r["wait_at"]["place"], {"Keylong", "Jispa", "Manali"})
+
+    def test_other_roads_avoid_part_of_the_usual_one(self):
+        from barf import alternatives
+        main = plan_trip("Shimla", "Aut")
+        others = alternatives.other_roads("Shimla", "Aut", main)
+        self.assertTrue(others)
+        self.assertTrue(all(set(main["corridors"]) - set(o["corridors"]) for o in others))
+        jalori = {"narkanda-aut"}
+        self.assertTrue(any(jalori & set(t["corridors"]) for t in [main, *others]))   # over Jalori, or via Mandi
+        self.assertTrue(any(not jalori & set(t["corridors"]) for t in [main, *others]))
+        avoided = plan_trip("Jammu", "Srinagar", avoid={"jammu-srinagar"})
+        self.assertIn("mughal-road", avoided["corridors"])
+
+    def test_nearby_places_are_near_and_reachable(self):
+        from barf import alternatives
+        main = plan_trip("Srinagar", "Sonamarg")
+        near = [t["to"] for t in alternatives.nearby_places("Srinagar", "Sonamarg", main)]
+        self.assertIn("Gulmarg", near)
+        self.assertNotIn("Sonamarg", near)
+
+    def test_alternatives_endpoint_checks_each_option(self):
+        from unittest import mock
+        from barf import api, samples
+        with mock.patch.object(api.weather, "fetch_forecast", lambda pts, days=3: samples.fetch(pts, api.now_ist().date())), \
+             mock.patch.object(api.news, "for_trip", lambda trip, now: {"items": [], "errors": []}):
+            status, a = dispatch("POST", "/alternatives", {"from": "Jammu", "to": "Srinagar", "main_status": "no_go",
+                                                           "kinds": ["roads", "places"]})
+        self.assertEqual(status, 200)
+        self.assertTrue(a["roads"])
+        road = a["roads"][0]
+        self.assertIn("jammu-srinagar", road["avoid"])
+        self.assertIn(road["status"], ("go", "wait", "no_go"))
+        self.assertTrue(all(p["to"] != "Srinagar" for p in a["places"]))
+
+    def test_wait_point_is_the_last_town_before_trouble(self):
+        from barf import alternatives
+        trip = plan_trip("Jammu", "Srinagar")
+        km = {w["name"]: w["km"] for w in trip["waypoints"]}
+        rows = [{"name": "x", "km_start": k, "km_end": k + 5, "eta": "2026-12-20T10:00",
+                 "rating": "red" if k >= km["Banihal"] + 2 else "green",
+                 "hazards": [{"level": "red", "message": "Snow"}] if k >= km["Banihal"] + 2 else []}
+                for k in range(0, int(trip["length_km"]), 5)]
+        w = alternatives.wait_point(trip, {"stretches": rows, "departure": "2026-12-20T08:00"})
+        self.assertEqual(w["place"], "Banihal")
+        self.assertIsNone(alternatives.wait_point(trip, {"stretches": [dict(r, rating="green") for r in rows]}))
 
 
 if __name__ == "__main__":

@@ -20,7 +20,8 @@ Roads and one-off checks:
   GET  /vehicles                     vehicle types and their tips
   GET  /trip?from=&to=               the road between two towns, split into stretches
   GET  /route                        the default trip (Manali → Keylong)
-  POST /assess                       {from, to, departure, vehicle, data: forecast|replay|sample, replay_date?}
+  POST /assess                       {from, to, departure, vehicle, data: forecast|replay|sample, replay_date?, avoid?}
+  POST /alternatives                 the same body + kinds: [roads, places]: other roads and nearby safer places
   GET  /news?from=&to=&refresh=1     road-status updates read automatically from news headlines
   GET  /advisories                   POST /advisories {text, valid_until?}      DELETE /advisories/{id}
   GET  /reports                      POST /reports {place, kind, note?}
@@ -28,12 +29,13 @@ Roads and one-off checks:
 import base64
 import json
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 
-from . import demo, news, samples, telegram, vehicles, watch, weather
-from .advisories import parse_advisory, ranges_on_trip
+from . import alternatives, demo, news, samples, telegram, vehicles, watch, weather
+from .advisories import parse_advisory, ranges_on_trip, seasonal_advisories
 from .assess import verdict
-from .route import DEFAULT_FROM, DEFAULT_TO, NoRoute, build_stretches, place_km, places, plan_trip
+from .route import DEFAULT_FROM, DEFAULT_TO, NoRoute, build_stretches, load_corridor, place_km, places, plan_trip
 from .store import get_store
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -55,8 +57,11 @@ def now_ist():
 
 
 def _trip(params):
+    avoid = params.get("avoid") or []
+    if isinstance(avoid, str):
+        avoid = [a for a in avoid.split(",") if a]
     try:
-        return plan_trip(params.get("from") or DEFAULT_FROM, params.get("to") or DEFAULT_TO)
+        return plan_trip(params.get("from") or DEFAULT_FROM, params.get("to") or DEFAULT_TO, avoid=set(avoid))
     except NoRoute as e:
         raise BadRequest(str(e))
 
@@ -80,9 +85,17 @@ def _vehicle(vid):
         raise BadRequest(f"vehicle must be one of {', '.join(vehicles.VEHICLES)}")
 
 
-def assess(body):
+def _forecast_days(departure, now):
+    """Cover the departure day, the next 24 hours of other departure times, and the drive itself."""
+    return (departure.date() - now.date()).days + 3
+
+
+OPTION_STRETCHES = 30   # safer options are compared on coarser stretches, to stay inside the weather service's limits
+
+
+def assess(body, max_stretches=None):
     trip = _trip(body)
-    stretches = build_stretches(trip)
+    stretches = build_stretches(trip, max_stretches) if max_stretches else build_stretches(trip)
     vehicle = _vehicle(body.get("vehicle"))
     mode = body.get("data", "forecast")
     try:
@@ -107,13 +120,13 @@ def assess(body):
         if departure > now + timedelta(days=watch.MAX_DAYS_AHEAD):
             raise BadRequest(f"Mountain forecasts aren't reliable more than {watch.MAX_DAYS_AHEAD} days ahead. "
                              "Pick a closer departure time.")
-        # Cover the departure day, the next 24 hours of other departure times, and the drive itself.
-        wx = weather.fetch_forecast(points, days=(departure.date() - now.date()).days + 3)
+        wx = weather.fetch_forecast(points, days=_forecast_days(departure, now))
     else:
         raise BadRequest("data must be forecast, replay or sample")
 
     store = get_store()
     advisories = [(a, ranges_on_trip(a, trip)) for a in store.list("advisory")]
+    advisories += seasonal_advisories(trip, departure.date())
     news_info = None
     if mode == "forecast":   # news and traveller reports describe today, not a replayed or sample day
         news_info = news.for_trip(trip, now)
@@ -123,10 +136,55 @@ def assess(body):
         reports = []
     advisories = [(a, r) for a, r in advisories if r]
     result = verdict(trip, stretches, wx, departure, vehicle, advisories, reports, now)
-    return {**result, "trip": _trip_payload(trip, stretches), "vehicle": vehicle,
+    result["wait_at"] = alternatives.wait_point(trip, result)
+    return {**result, "trip": {**_trip_payload(trip, stretches), "corridors": trip["corridors"]}, "vehicle": vehicle,
             "data_source": weather.describe(wx, mode) or DATA_LABELS[mode], "data_mode": mode,
             "news_used": sum(1 for a, _ in advisories if a.get("source") == "news"),
             "news_errors": news_info["errors"] if news_info else []}
+
+
+def find_alternatives(body):
+    """Other roads to the same place and nearby safer places, each checked like a normal trip (in parallel).
+
+    body: the same fields as /assess, plus kinds: ["roads", "places"] and main_status (the main trip's answer).
+    """
+    kinds = set(body.get("kinds") or ["roads", "places"])
+    main = _trip(body)
+    frm, to = main["from"], main["to"]
+    options = []
+    if "roads" in kinds:
+        main_set = set(main["corridors"])
+        options += [("road", t, sorted(main_set - set(t["corridors"]))) for t in alternatives.other_roads(frm, to, main)]
+    if "places" in kinds:
+        options += [("place", t, []) for t in alternatives.nearby_places(frm, to, main)]
+
+    # One weather request for every option's road (most of it is shared), before checking them in parallel.
+    if body.get("data", "forecast") == "forecast" and options:
+        pts = [{"lat": s.lat, "lon": s.lon, "elev": s.elev}
+               for _, t, _ in options for s in build_stretches(t, OPTION_STRETCHES)]
+        try:
+            dep = datetime.fromisoformat(body["departure"]) if body.get("departure") else now_ist()
+            weather.fetch_forecast(pts, days=_forecast_days(dep, now_ist()))
+        except (weather.WeatherError, ValueError):
+            pass    # each option then reports its own error
+
+    def check(opt):
+        kind, t, avoid = opt
+        try:
+            res = assess({**body, "from": t["from"], "to": t["to"], "avoid": avoid}, OPTION_STRETCHES)
+        except Exception as e:      # one failed option shouldn't hide the others
+            return {"kind": kind, "from": t["from"], "to": t["to"], "name": t["name"], "error": str(e)[:200]}
+        using = [load_corridor(c)["name"] for c in dict.fromkeys(t["corridors"]) if c not in main["corridors"]]
+        return {**alternatives.summary(kind, res, body.get("main_status", "no_go"), using if kind == "road" else ()),
+                "avoid": avoid}
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        found = list(pool.map(check, options))
+    rank = lambda o: (o.get("error") is not None, alternatives.STATUS_RANK.get(o.get("status"), 3), o.get("red", 99))
+    return {"from": frm, "to": to,
+            "roads": sorted([o for o in found if o["kind"] == "road"], key=rank),
+            "places": sorted([o for o in found if o["kind"] == "place"], key=rank),
+            "checked": len(found)}
 
 
 def add_advisory(body):
@@ -236,6 +294,8 @@ def dispatch(method, path, body, query=None, watcher=None):
             return 200, demo.play(now_ist())
         if method == "POST" and path == "/assess":
             return 200, assess(body)
+        if method == "POST" and path == "/alternatives":
+            return 200, find_alternatives(body)
         if method == "GET" and path == "/news":
             return 200, news.for_trip(_trip(params), now_ist(), force=params.get("refresh") == "1")
         if method == "GET" and path == "/advisories":

@@ -23,7 +23,7 @@ import uuid
 from datetime import datetime, timedelta
 
 from . import news, telegram, vehicles, weather
-from .advisories import ranges_on_trip
+from .advisories import ranges_on_trip, seasonal_advisories
 from .assess import assess_trip, group_issues, trip_stats
 from .route import build_stretches, plan_trip
 from .store import get_store
@@ -351,6 +351,7 @@ def live_world(trip, stretches, planned, now):
     wx = weather.fetch_forecast(points, days)
     store = get_store()
     advisories = [(a, ranges_on_trip(a, trip)) for a in store.list("advisory")]
+    advisories += seasonal_advisories(trip, planned.date())
     headlines = news.for_trip(trip, now)
     advisories += [(n, n["ranges"]) for n in headlines["items"] if n["active"]]
     reports = store.list("report") if planned - now <= timedelta(hours=REPORTS_WITHIN_H) else []

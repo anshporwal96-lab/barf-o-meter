@@ -40,6 +40,7 @@ class Stretch:
     avalanche_prone: bool
     coords: list = field(default_factory=list)  # [[lat, lon], ...] along the road, for drawing
     closes_after: dict = None   # this road's closure rule, if the corridor has one
+    speed_factor: float = 1.0   # plains highways are driven ~2.5x faster than mountain roads
 
     @property
     def km_mid(self):
@@ -88,6 +89,9 @@ def load_corridor(cid):
             "news_query": raw.get("news_query", ""),
             # roads the authorities shut after less snow than our general rules expect (see hazards.py, 1c)
             "closes_after": raw.get("closes_after"),
+            "speed_factor": raw.get("speed_factor", 1.0),
+            # passes shut every winter: {"from": "MM-DD", "to": "MM-DD", "from_place", "to_place", "why"}
+            "winter_closed": raw.get("winter_closed"),
             "waypoints": [{k: w[k] for k in ("name", "lat", "lon", "km", "elev")} for w in wps],
             "tunnels": raw.get("tunnels", []),
             "zones": zones,
@@ -124,10 +128,12 @@ def _graph():
 def places():
     """Every town, with its region and the towns reachable from it."""
     g = _graph()
+    with open(os.path.join(os.path.dirname(ROUTES_DIR), "towns.json"), encoding="utf-8") as f:
+        fixed = json.load(f).get("regions", {})     # towns on roads that cross a state border
     region = {}
     for c in all_corridors():
         for w in c["waypoints"]:
-            region.setdefault(w["name"], c["region"])
+            region.setdefault(w["name"], fixed.get(w["name"], c["region"]))
     seen, groups = set(), []
     for p in region:
         if p in seen:
@@ -145,8 +151,8 @@ def places():
     return [{"name": p, "region": region[p], "network": group_of[p]} for p in region]
 
 
-def plan_trip(frm=DEFAULT_FROM, to=DEFAULT_TO):
-    """Shortest road from one town to another, possibly over several corridors."""
+def plan_trip(frm=DEFAULT_FROM, to=DEFAULT_TO, avoid=()):
+    """Shortest road from one town to another, possibly over several corridors (never using those in `avoid`)."""
     g = _graph()
     if frm not in g or to not in g:
         raise NoRoute(f"Pick places from the list (got {frm!r} → {to!r})")
@@ -160,6 +166,8 @@ def plan_trip(frm=DEFAULT_FROM, to=DEFAULT_TO):
         if d > dist.get(p, math.inf):
             continue
         for q, w, cid, k0, k1 in g[p]:
+            if cid in avoid:
+                continue
             if d + w < dist.get(q, math.inf):
                 dist[q] = d + w
                 prev[q] = (p, cid, k0, k1)
@@ -296,19 +304,19 @@ def _covering(ranges, km):
     return next((r for r in ranges if r["from_km"] - 1e-6 <= km <= r["to_km"] + 1e-6), None)
 
 
-def _closure_rule(trip, km):
-    """The closure rule of the corridor this trip km lies on, if it has one."""
+def _corridor_at(trip, km):
+    """The corridor this trip km lies on."""
     for p in trip["pieces"]:
         if p["t_from"] - 1e-6 <= km <= p["t_to"] + 1e-6:
-            return load_corridor(p["corridor"]).get("closes_after")
-    return None
+            return load_corridor(p["corridor"])
+    return {}
 
 
-def build_stretches(trip):
+def build_stretches(trip, max_stretches=MAX_STRETCHES):
     """Split the trip into ~STRETCH_KM pieces that follow the road. Tunnels are one stretch each."""
     road = _road(trip)
     total = road[-1][2]
-    step = max(STRETCH_KM, total / MAX_STRETCHES)
+    step = max(STRETCH_KM, total / max_stretches)
     named = ([(w["km"], w["name"]) for w in trip["waypoints"]]
              + [(t["from_km"], t["name"]) for t in trip["tunnels"]]
              + [(t["to_km"], t["name"]) for t in trip["tunnels"]])
@@ -347,7 +355,8 @@ def build_stretches(trip):
                 shaded=bool(zone.get("shaded")) and not tunnel,
                 avalanche_prone=bool(zone.get("avalanche_prone")) and not tunnel,
                 coords=[[round(p[0], 5), round(p[1], 5)] for p in piece],
-                closes_after=_closure_rule(trip, (s0 + s1) / 2),
+                closes_after=_corridor_at(trip, (s0 + s1) / 2).get("closes_after"),
+                speed_factor=_corridor_at(trip, (s0 + s1) / 2).get("speed_factor", 1.0),
             ))
     return stretches
 

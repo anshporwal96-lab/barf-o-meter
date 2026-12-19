@@ -13,7 +13,7 @@ import os
 import re
 from datetime import datetime
 
-from .route import all_corridors, place_km, span_on_trip
+from .route import all_corridors, load_corridor, place_km, span_on_trip
 
 STATUSES = ["closed", "4x4_only", "caution", "open"]
 REPORT_HALF_LIFE_H = 3.0     # a report loses half its weight every 3 hours
@@ -264,6 +264,36 @@ def parse_advisory(text, valid_until=None):
             "source": "official"}
 
 
+def in_winter_window(day, rule):
+    """True if `day` falls in a yearly window like {"from": "11-15", "to": "05-31"} (which may wrap the new year)."""
+    md = (day.month, day.day)
+    lo = tuple(int(x) for x in rule["from"].split("-"))
+    hi = tuple(int(x) for x in rule["to"].split("-"))
+    return lo <= md <= hi if lo <= hi else (md >= lo or md <= hi)
+
+
+def seasonal_advisories(trip, day):
+    """Passes that are shut every winter (Zojila, Baralacha La, Pir Ki Gali, Badrinath), as closures on this trip.
+
+    Dates move a little each year, so the card says "usually" and asks people to check the official notice.
+    """
+    out = []
+    for cid in dict.fromkeys(trip["corridors"]):
+        c = load_corridor(cid)
+        rule = c.get("winter_closed")
+        if not rule or not in_winter_window(day, rule):
+            continue
+        km = {w["name"]: w["km"] for w in c["waypoints"]}
+        a, b = sorted((km[rule["from_place"]], km[rule["to_place"]]))
+        adv = {"id": f"winter-{cid}", "status": "closed", "source": "seasonal",
+               "title": f"Closed for winter between {rule['from_place']} and {rule['to_place']}",
+               "reason": rule["why"], "spans": [{"corridor": cid, "from_km": a, "to_km": b}]}
+        ranges = ranges_on_trip(adv, trip)
+        if ranges:
+            out.append((adv, ranges))
+    return out
+
+
 def ranges_on_trip(adv, trip):
     """Where on this trip the advisory applies: a list of (from_km, to_km)."""
     spans = adv.get("spans")
@@ -286,7 +316,9 @@ def advisory_applies(ranges, stretch, eta, adv):
 def advisory_hazard(adv, vehicle):
     status, news = adv["status"], adv.get("source") == "news"
     who = "news report" if news else "official advisory"
-    if status == "closed":
+    if adv.get("source") == "seasonal":
+        level, title, who = "closed", "Closed for winter", "every winter"
+    elif status == "closed":
         level = "red" if news else "closed"
         title = "Reported closed" if news else "Road closed"
     elif status == "4x4_only":

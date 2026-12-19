@@ -210,7 +210,6 @@ class SavedTripTests(unittest.TestCase):
         self.assertEqual(self.save(departure=watch.iso(self.now + timedelta(days=9)))[0], 400)
         self.assertEqual(self.save(departure="soon")[0], 400)
         self.assertEqual(self.save(vehicle="spaceship")[0], 400)
-        self.assertEqual(self.save(to="Gulmarg")[0], 400)
         self.assertEqual(self.save(to="Atlantis")[0], 400)
         self.save()
         self.assertEqual(self.save()[0], 400)      # already watching it
